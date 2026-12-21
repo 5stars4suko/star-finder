@@ -1,12 +1,12 @@
 # Star Finder — Discord bot
 
-**Version 1.2.0 · by 5stars4suko**
+**Version 1.2.1 · by 5stars4suko**
 
 Star Finder is a single-community Discord bot for SMP discovery, ranked advertising, invites, launch notifications, partnerships, staff recruitment, tickets, premium, server booster rewards and giveaways. It uses Discord.js 14 and a persistent JSON datastore. It does not require a web server or a public domain.
 
 ## Upgrading an existing bot?
 
-Open **UPGRADE-1.2.0.md** first. Keep your existing application, GitHub repo, Railway service, variables and data volume. Re-run /setup after v1.1.0 starts.
+Open **UPGRADE-1.2.1.md** for the setup crash fix, and **UPGRADE-1.2.0.md** for the staff feature guide. Keep your existing application, GitHub repo, Railway service, variables and data volume. Re-run /setup after v1.2.1 starts.
 
 ## 1. Create your Discord application (one time)
 

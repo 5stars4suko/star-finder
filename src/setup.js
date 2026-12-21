@@ -15,14 +15,20 @@ const groups=[
  ['STAR FINDER STAFF',[['approvals','registration-approvals','staff:advertising'],['partnerreview','partnership-approvals','staff:partnership'],['reviewqueue','review-approvals','staff:review'],['reports','server-reports','staff:moderation'],['logs','bot-logs','staff:management'],['transcripts','ticket-transcripts','staff:premium'],['modlogs','moderation-logs','staff:moderation']]],
  ['STAFF DEPARTMENTS',[['staffchat','staff-chat','staff:all'],['managementchat','management-chat','staff:management'],['partnershipchat','partnership-team','staff:partnership'],['advertisingchat','advertising-team','staff:advertising'],['moderationchat','moderation-team','staff:moderation'],['communitychat','community-team','staff:community'],['supportchat','support-team','staff:support'],['partnertranscripts','partnership-transcripts','staff:partnership'],['adtranscripts','advertising-transcripts','staff:advertising'],['modtranscripts','moderation-transcripts','staff:moderation'],['supporttranscripts','support-transcripts','staff:support']]]
 ];
-const privateMode=mode=>mode==='staff'||mode.startsWith('staff:')||mode==='boosterprivate';
+const isStaffMode=mode=>mode==='staff'||(typeof mode==='string'&&mode.startsWith('staff:'));
+const privateMode=mode=>isStaffMode(mode)||mode==='boosterprivate';
+const validModes=new Set(['read','write','notification','partnerfeed','premium','booster','boosterprivate','staff','staff:all','staff:advertising','staff:partnership','staff:review','staff:moderation','staff:management','staff:premium','staff:community','staff:support']);
+function assertMode(mode,resource){
+ if(!validModes.has(mode))throw Error('Invalid setup permission mode for '+resource+': '+String(mode)+'. No permissions were changed for this resource.');
+}
 const everyone=(guild,mode)=>({id:guild.id,type:OverwriteType.Role,allow:privateMode(mode)?[]:[P.ViewChannel],deny:privateMode(mode)?[P.ViewChannel]:mode==='write'?[]:[P.SendMessages]});
 const bot=(guild)=>({id:guild.client.user.id,type:OverwriteType.Member,allow:[P.ViewChannel,P.SendMessages,P.ReadMessageHistory,P.EmbedLinks,P.AttachFiles,P.ManageMessages,P.ManageChannels]});
 const allowRole=(id)=>({id,type:OverwriteType.Role,allow:[P.ViewChannel,P.SendMessages,P.ReadMessageHistory,P.EmbedLinks,P.AttachFiles]});
 export function unsafeRole(r){return r.permissions.any([P.Administrator,P.ManageGuild,P.ManageRoles,P.ManageChannels,P.ManageMessages,P.ManageWebhooks,P.KickMembers,P.BanMembers,P.ModerateMembers,P.MentionEveryone]);}
 function access(guild,d,mode,tier,existingChannel=null){
+ assertMode(mode,existingChannel?.name||'channel');
  const arr=[everyone(guild,mode),bot(guild)];
- if(mode==='staff'||mode.startsWith('staff:'))for(const id of roleScopeIds(d,mode.split(':')[1]||'all'))arr.push(allowRole(id));
+ if(isStaffMode(mode))for(const id of roleScopeIds(d,mode.split(':')[1]||'all'))arr.push(allowRole(id));
  if(mode==='premium')arr.push(allowRole(d.config.roles.premium));
  if(mode==='booster'||mode==='boosterprivate')arr.push(allowRole(d.config.roles.booster));
  if(mode==='boosterprivate')for(const id of roleScopeIds(d,'all'))arr.push(allowRole(id));
@@ -62,6 +68,7 @@ async function role(guild,store,key,name,color,config){
  config[key]=r.id;store.save();return r;
 }
 async function category(guild,store,name,mode){
+ assertMode(mode,'category '+name);
  const d=store.data,key='category:'+slug(name);let ch=guild.channels.cache.get(d.config.channels[key]);
  if(!ch)ch=guild.channels.cache.find(x=>x.type===ChannelType.GuildCategory&&x.name===name);
  if(!ch)ch=await guild.channels.create({name,type:ChannelType.GuildCategory,permissionOverwrites:access(guild,d,mode),reason:'Star Finder setup'});
@@ -69,6 +76,7 @@ async function category(guild,store,name,mode){
  d.config.channels[key]=ch.id;store.save();return ch;
 }
 async function channel(guild,store,parent,key,name,mode,tier){
+ assertMode(mode,'channel '+name);
  const d=store.data;let ch=guild.channels.cache.get(tier?.channelId||d.config.channels[key]);
  if(!ch)ch=guild.channels.cache.find(x=>x.type===ChannelType.GuildText&&x.name===name&&x.parentId===parent.id);
  // Only change the dedicated channel itself: never purge or move unrelated channels.
@@ -105,7 +113,7 @@ export async function setup(guild,store,update){
  store.save();
  await update('Creating community, recruitment, support and staff channels…');
  for(const [name,list] of groups){
-  const cat=await category(guild,store,name==='STAR FINDER STAFF'||name==='STAFF DEPARTMENTS'?'staff:all':'write');
+  const cat=await category(guild,store,name,name==='STAR FINDER STAFF'||name==='STAFF DEPARTMENTS'?'staff:all':'write');
   for(const [key,chname,mode] of list)await channel(guild,store,cat,key,chname,mode);
  }
  const adcat=await category(guild,store,'RANKED ADVERTISING','read');

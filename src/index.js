@@ -618,7 +618,7 @@ async function tick(g){
 client.once('ready',async()=>{
  try{
   const g=getGuild();if(!g)throw Error('Bot is not in the configured GUILD_ID.');
-  await g.commands.set(commands);console.log('Star Finder v1.2.0 online in '+g.name+'; '+commands.length+' guild commands registered.');
+  await g.commands.set(commands);console.log('Star Finder v1.2.1 online in '+g.name+'; '+commands.length+' guild commands registered.');
   if(d.config.setupAt)await refreshSnapshot(g).catch(error);
   await serial(async()=>{await syncBoosterRoster(g).catch(error);await tick(g);}).catch(error);
   setInterval(()=>serial(()=>tick(g)).catch(error),60000).unref();

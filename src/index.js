@@ -3,7 +3,8 @@ import {randomInt} from 'node:crypto';
 import path from 'node:path';
 import {commands} from './commands.js';
 import {Store,rankFor,validateRanges,inviteCode,inviteStats,inferInviter,owned,voteCount,approved,cut,timestamp,adWait,matches,slug,uid,now,HOUR,DAY,activeBooster,boosterDays,updateBooster,desiredBoosterRoles,boosterRoleKeys,boostMilestones,boosterRewardStatus,cooldownMultiplier,partnerPingFor,setPartnerPingRule,partnershipReviewProblem,agreePartnershipTerms} from './core.js';
-import {setup,panel,embed,row,btn,setRankAccess,setSystemChannelAccess,unsafeRole,ticketOverwrites,roleMenuPayload} from './setup.js';
+import {setup,panel,embed,row,btn,setRankAccess,setSystemChannelAccess,unsafeRole,ticketOverwrites,roleMenuPayload,restyleChannels} from './setup.js';
+import {ticketName} from './theme.js';
 import {ROLE_CATALOG,STAFF_ROLES,ACTIVITY_ROLES,SPECIAL_ROLES,roleId,roleScopeIds,ticketScope,transcriptKey,activityAward,activityRole,levelForXp,xpForLevel,derivedRecognition,staffAction} from './roles.js';
 import {isAdmin,capabilities,must,mustTicket,staffCommand,selfRoles,moderationCommand,memberIds} from './staff.js';
 
@@ -163,7 +164,7 @@ async function mine(x){
 }
 const ticketCategories=['general','registration','partnership','premium','appeal','report','purchase'];
 async function openTicket(g,owner,category,partnership=null){
- const id=uid(),channel=await g.channels.create({name:'ticket-'+slug(category)+'-'+id.slice(0,5),type:ChannelType.GuildText,parent:d.config.channels['category:support-tickets'],permissionOverwrites:ticketOverwrites(g,d,owner,category)});
+ const id=uid(),channel=await g.channels.create({name:ticketName(category,id,d.config.channelTheme),type:ChannelType.GuildText,parent:d.config.channels['category:support-tickets'],permissionOverwrites:ticketOverwrites(g,d,owner,category)});
  d.tickets[id]={id,owner,category,channel:channel.id,status:'open',last:now(),reminded:false,partner:partnership?.id};
  if(partnership){partnership.ticketId=id;partnership.ticketChannel=channel.id;}
  store.save();
@@ -282,6 +283,14 @@ const opts=x=>({s:n=>x.options.getString(n),i:n=>x.options.getInteger(n),u:n=>x.
 function parseDate(value){const t=Date.parse(value);if(!/T.*(?:Z|[+-]\d\d:\d\d)$/i.test(value)||!Number.isFinite(t)||t<=now()||t>now()+365*DAY)throw Error('Use a future ISO timestamp with timezone, within one year.');return t;}
 async function handleCommand(x){
  const o=opts(x),name=x.commandName,id=o.s('id'); // undefined option names are safe in discord.js
+ if(name==='channelstyle'){
+  if(!admin(x))throw Error('Administrator permission required.');
+  needSetup();
+  const theme=o.s('theme')||'star';
+  await reply(x,'Applying the '+theme+' channel theme. Existing messages and permissions will stay intact.');
+  const r=await restyleChannels(x.guild,store,theme);
+  return reply(x,'Channel theme: **'+theme+'**. Renamed '+r.renamed+'; already matching '+r.unchanged+'; skipped '+r.skipped+'; failed '+r.failed.length+'.'+(r.skipped?' Missing or shared channel IDs were left untouched; check /setup or /config.':'')+(r.failed.length?' Some names could not be updated. Check Railway logs and rerun /channelstyle.':'')+' Existing tickets remain unchanged; new tickets use this theme.');
+ }
  if(name==='setup'){
   if(!admin(x))throw Error('Administrator permission required.');
   await setup(x.guild,store,content=>reply(x,content));for(const u of new Set([...Object.values(d.partnerships).map(p=>p.owner),...Object.values(d.servers).map(r=>r.owner),...Object.keys(d.activity)]))await reconcile(x.guild,u).catch(error);await refreshSnapshot(x.guild);await reply(x,'Syncing existing server boosters...');const summary=await syncBoosterRoster(x.guild).catch(e=>{error(e);return null;});await reply(x,'✅ Star Finder setup complete. Roles, permissions, channels and panels are ready. Assign each staff member their specific department rank. Legacy Star Finder Staff is support-only. Use /staradmin to configure.'+(summary?' Booster sync: '+summary.active+' active, '+summary.failed+' role-sync warnings.':' Existing booster sync could not be completed; check SERVER MEMBERS INTENT, role hierarchy and logs. Hourly sync will retry.')+(d.config.staffHierarchyWarning?' Staff ordering needs review: '+d.config.staffHierarchyWarning:'')+(d.config.ticketMigrationWarnings?' Some existing ticket permissions need manual review: '+d.config.ticketMigrationWarnings:''));return;
@@ -618,7 +627,7 @@ async function tick(g){
 client.once('ready',async()=>{
  try{
   const g=getGuild();if(!g)throw Error('Bot is not in the configured GUILD_ID.');
-  await g.commands.set(commands);console.log('Star Finder v1.2.1 online in '+g.name+'; '+commands.length+' guild commands registered.');
+  await g.commands.set(commands);console.log('Star Finder v1.3.0 online in '+g.name+'; '+commands.length+' guild commands registered.');
   if(d.config.setupAt)await refreshSnapshot(g).catch(error);
   await serial(async()=>{await syncBoosterRoster(g).catch(error);await tick(g);}).catch(error);
   setInterval(()=>serial(()=>tick(g)).catch(error),60000).unref();

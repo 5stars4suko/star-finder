@@ -11,6 +11,7 @@ const sub=(name,description,options=[])=>({type:1,name,description,options});
 const id=s('id','Star Finder server or record ID',true);
 export const commands=[
  cmd('setup','Create and configure the complete Star Finder Discord server',[],true),
+ cmd('channelstyle','Restyle your managed channels without changing their permissions',[opt(S,'theme','Choose a channel style (default: Star)',false,{choices:[{name:'Star - small caps and emojis',value:'star'},{name:'Clean - readable text and emojis',value:'clean'},{name:'Classic - plain names',value:'classic'}]})],true),
  cmd('staradmin','Open administration panel and settings',[],true),
  cmd('config','Configure Star Finder without editing code',[
   sub('tier','Edit a rank role, channel, cooldown or range',[s('rank','Rank name',true),role('role','Advertising role'),c('channel','Advertising channel'),i('cooldown','Seconds between ads'),i('min','Minimum members'),i('max','Maximum members; -1 for no limit')]),

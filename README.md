@@ -1,12 +1,12 @@
 # Star Finder — Discord bot
 
-**Version 1.2.1 · by 5stars4suko**
+**Version 1.3.0 · by 5stars4suko**
 
 Star Finder is a single-community Discord bot for SMP discovery, ranked advertising, invites, launch notifications, partnerships, staff recruitment, tickets, premium, server booster rewards and giveaways. It uses Discord.js 14 and a persistent JSON datastore. It does not require a web server or a public domain.
 
 ## Upgrading an existing bot?
 
-Open **UPGRADE-1.2.1.md** for the setup crash fix, and **UPGRADE-1.2.0.md** for the staff feature guide. Keep your existing application, GitHub repo, Railway service, variables and data volume. Re-run /setup after v1.2.1 starts.
+Open **UPGRADE-1.3.0.md** for the channel appearance update, and **UPGRADE-1.2.0.md** for the staff feature guide. Keep your existing application, GitHub repo, Railway service, variables and data volume. Run /channelstyle after v1.3.0 starts, or /setup if you have not completed setup yet.
 
 ## 1. Create your Discord application (one time)
 
@@ -59,6 +59,10 @@ Run **/setup** in your Discord server. This creates:
 - Interactive registration, discovery, ticket, partnership, premium and invite panels.
 
 Setup is repeatable: it reuses stored resources, or identically named matching resources, and updates the panels instead of reposting them. It **updates the permission overwrites of channels it manages**. It does not delete existing unrelated channels or roles. It creates its own category structure; existing differently named categories are not automatically merged. Use a test server first if you have an elaborate existing Discord server. Assign **Star Finder Staff** manually to trusted moderators when setup completes.
+
+## Channel appearance
+
+Use **/channelstyle** as administrator to apply Star (small caps and emojis), Clean (readable lowercase and emojis), or Classic (plain original names). Existing managed category and text channel IDs, messages, permission overwrites and placement stay unchanged. New tickets follow the selected style; existing private tickets are not renamed. Setup also uses the selected theme. Unicode styling is decorative and may be harder to search or read with some assistive technology; choose Clean if preferred.
 
 ## Advertising tiers
 

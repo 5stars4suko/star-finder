@@ -1,5 +1,6 @@
 import {ChannelType, PermissionFlagsBits as P, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, OverwriteType, StringSelectMenuBuilder} from 'discord.js';
 import {slug} from './core.js';
+import {themes,categoryName,channelName,categoryAliases,channelAliases} from './theme.js';
 import {ROLE_CATALOG,STAFF_ROLES,SELF_ROLES,roleId,roleScopeIds,ticketScope} from './roles.js';
 export const PURPLE=0x9b72ff;
 export const embed=(title,description)=>new EmbedBuilder().setColor(PURPLE).setTitle(title).setDescription(description).setFooter({text:'Star Finder • by 5stars4suko'});
@@ -69,19 +70,23 @@ async function role(guild,store,key,name,color,config){
 }
 async function category(guild,store,name,mode){
  assertMode(mode,'category '+name);
- const d=store.data,key='category:'+slug(name);let ch=guild.channels.cache.get(d.config.channels[key]);
- if(!ch)ch=guild.channels.cache.find(x=>x.type===ChannelType.GuildCategory&&x.name===name);
- if(!ch)ch=await guild.channels.create({name,type:ChannelType.GuildCategory,permissionOverwrites:access(guild,d,mode),reason:'Star Finder setup'});
- else if(privateMode(mode))await ch.permissionOverwrites.set(access(guild,d,mode,null,ch),'Star Finder private category access');
+ const d=store.data,key='category:'+slug(name),display=categoryName(name,d.config.channelTheme);let ch=guild.channels.cache.get(d.config.channels[key]);
+ if(!ch)ch=guild.channels.cache.find(x=>x.type===ChannelType.GuildCategory&&x.name===display)||guild.channels.cache.find(x=>x.type===ChannelType.GuildCategory&&categoryAliases(name).includes(x.name));
+ if(!ch)ch=await guild.channels.create({name:display,type:ChannelType.GuildCategory,permissionOverwrites:access(guild,d,mode),reason:'Star Finder setup'});
+ else {
+  if(ch.type!==ChannelType.GuildCategory)throw Error(name+' is not a category.');
+  if(privateMode(mode))await ch.permissionOverwrites.set(access(guild,d,mode,null,ch),'Star Finder private category access');
+  if(ch.name!==display)await ch.setName(display,'Star Finder channel theme');
+ }
  d.config.channels[key]=ch.id;store.save();return ch;
 }
 async function channel(guild,store,parent,key,name,mode,tier){
  assertMode(mode,'channel '+name);
- const d=store.data;let ch=guild.channels.cache.get(tier?.channelId||d.config.channels[key]);
- if(!ch)ch=guild.channels.cache.find(x=>x.type===ChannelType.GuildText&&x.name===name&&x.parentId===parent.id);
+ const d=store.data,display=channelName(key,name,d.config.channelTheme,!!tier);let ch=guild.channels.cache.get(tier?.channelId||d.config.channels[key]);
+ if(!ch)ch=guild.channels.cache.find(x=>x.type===ChannelType.GuildText&&x.name===display&&x.parentId===parent.id)||guild.channels.cache.find(x=>x.type===ChannelType.GuildText&&channelAliases(key,name,!!tier).includes(x.name)&&x.parentId===parent.id);
  // Only change the dedicated channel itself: never purge or move unrelated channels.
- if(!ch)ch=await guild.channels.create({name,type:ChannelType.GuildText,parent:parent.id,permissionOverwrites:access(guild,d,mode,tier),reason:'Star Finder setup'});
- else {if(ch.type!==ChannelType.GuildText)throw Error(name+' is not a standard text channel.'); await ch.permissionOverwrites.set(access(guild,d,mode,tier,ch),'Star Finder managed channel setup');}
+ if(!ch)ch=await guild.channels.create({name:display,type:ChannelType.GuildText,parent:parent.id,permissionOverwrites:access(guild,d,mode,tier),reason:'Star Finder setup'});
+ else {if(ch.type!==ChannelType.GuildText)throw Error(name+' is not a standard text channel.'); await ch.permissionOverwrites.set(access(guild,d,mode,tier,ch),'Star Finder managed channel setup');if(ch.name!==display)await ch.setName(display,'Star Finder channel theme');}
  if(tier)tier.channelId=ch.id;else d.config.channels[key]=ch.id;
  store.save();return ch;
 }
@@ -160,4 +165,30 @@ export async function setSystemChannelAccess(guild,store,key,ch){
  const definition=groups.flatMap(([,list])=>list).find(v=>v[0]===key);
  if(!definition)throw Error('Unknown managed channel.');
  await ch.permissionOverwrites.set(access(guild,store.data,definition[2],null,ch),'Star Finder system channel access');
+}
+
+// Cosmetic-only upgrade: only saved, correctly typed managed IDs are touched.
+export async function restyleChannels(guild,store,theme='star'){
+ if(!themes.includes(theme))throw Error('Choose Star, Clean or Classic.');
+ const d=store.data,config=d.config,me=await guild.members.fetchMe();
+ if(!me.permissions.has(P.ManageChannels))throw Error('Star Finder needs Manage Channels to rename channels.');
+ await guild.channels.fetch();
+ config.channelTheme=theme;store.save();
+ const targets=[];
+ for(const [name,list] of groups){
+  targets.push({id:config.channels['category:'+slug(name)],type:ChannelType.GuildCategory,name:categoryName(name,theme)});
+  for(const [key,name] of list)targets.push({id:config.channels[key],type:ChannelType.GuildText,name:channelName(key,name,theme)});
+ }
+ for(const name of ['RANKED ADVERTISING','SUPPORT TICKETS'])targets.push({id:config.channels['category:'+slug(name)],type:ChannelType.GuildCategory,name:categoryName(name,theme)});
+ for(const tier of config.tiers){const key=slug(tier.name);targets.push({id:tier.channelId,type:ChannelType.GuildText,name:channelName(key,key+'-advertising',theme,true)});}
+ const counts=new Map();for(const target of targets)if(target.id)counts.set(target.id,(counts.get(target.id)||0)+1);
+ const result={renamed:0,unchanged:0,skipped:0,failed:[]};
+ for(const target of targets){
+  const ch=guild.channels.cache.get(target.id);
+  if(!ch||ch.type!==target.type||counts.get(target.id)!==1){result.skipped++;continue;}
+  if(ch.name===target.name){result.unchanged++;continue;}
+  try{await ch.setName(target.name,'Star Finder channel theme');result.renamed++;}
+  catch(e){console.error('Theme rename failed for '+target.id,e);result.failed.push(target.name);}
+ }
+ return result;
 }

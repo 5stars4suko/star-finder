@@ -1,8 +1,12 @@
 # Star Finder — Discord bot
 
-**Version 1.0.0 · by 5stars4suko**
+**Version 1.1.0 · by 5stars4suko**
 
-Star Finder is a single-community Discord bot for SMP discovery, ranked advertising, invites, launch notifications, partnerships, staff recruitment, tickets, premium and giveaways. It uses Discord.js 14 and a persistent JSON datastore. It does not require a web server or a public domain.
+Star Finder is a single-community Discord bot for SMP discovery, ranked advertising, invites, launch notifications, partnerships, staff recruitment, tickets, premium, server booster rewards and giveaways. It uses Discord.js 14 and a persistent JSON datastore. It does not require a web server or a public domain.
+
+## Upgrading from v1.0.0?
+
+Open **UPGRADE-1.1.0.md** first. Keep your existing application, GitHub repo, Railway service, variables and data volume. Re-run /setup after v1.1.0 starts.
 
 ## 1. Create your Discord application (one time)
 
@@ -46,9 +50,10 @@ Run **/setup** in your Discord server. This creates:
 - 13 advertising roles and their dedicated channels, 7 invite reward roles, and Staff, Premium, Verified SMP Owner and SMP Advertiser roles.
 - START HERE (welcome, rules, announcements, registration and interactive support).
 - COMMUNITY (general, SMP directory, featured, launch, votes, reviews).
-- PARTNERS & RECRUITMENT (partnerships, recruitment, profiles).
+- PARTNERS & RECRUITMENT (partnership request panel, separate approved partnership feed, recruitment, profiles).
 - REWARDS & PREMIUM (giveaways, invite leaderboard, premium information, premium advertising).
 - RANKED ADVERTISING (one read-visible, rank-write-only channel for every rank).
+- STAR BOOSTERS (public perks, private lounge, booster-only promotions and partnership ads, booster giveaways).
 - STAR FINDER STAFF (private registration/partnership/review queues, reports, logs, transcripts).
 - SUPPORT TICKETS (private category; individual channels are created on demand).
 - Interactive registration, discovery, ticket, partnership, premium and invite panels.
@@ -87,11 +92,12 @@ Members register using /advertise, supplying the Discord invite, name, descripti
 - /recruit and /profile: publish SMP job openings or an applicant profile.
 - /verify: submit ownership evidence; staff must check it before granting the verification badge.
 - /analytics: ad posts, directory appearances, join-button clicks, votes and member-count history. Direct invite joins and actual conversions are not observable.
-- /partner: partnership application; staff approve and can end it. Member counts and invites are monitored.
+- /partner: partnership application opens a private ticket for ownership proof and negotiated ping conditions. Staff confirm proof, record agreed terms, and approve/publish to the separate partnership feed. Member counts and invites are monitored.
 - /invites and /inviteleaderboard: invite statistics and leaderboard.
 - /ticket: general, registration, partnership, premium, appeal, report or purchase. Staff can claim, owner/staff can close; a transcript (latest 1000 messages and attachment URLs) goes into the private transcripts channel. Inactive tickets receive one reminder.
 - /reportserver: private evidence submission and staff resolution.
-- /schedulead, /adstyle and /requestfeature: Premium scheduling, custom headline/accent, and one monthly staff-reviewed featured request.
+- /schedulead, /adstyle and /requestfeature: Premium scheduling, custom headline/accent (also available to boosters), and one monthly staff-reviewed featured request.
+- /booster status, /booster bump, /booster claim and /booster leaderboard: booster perks, advertising, loyalty features and longest-serving boosters.
 
 ### Administrator commands
 
@@ -100,12 +106,12 @@ Members register using /advertise, supplying the Discord invite, name, descripti
 - /config reward: assign a role to any positive invite milestone. Use unique, non-privileged roles.
 - /config channel or /config role: reassign existing system resources. Staff channels must be private. Run /setup again after changing a system role to refresh managed channel access.
 - /config settings: set approval, allow multiple servers, minimum account age, Premium cooldown percent and weekly featured rotation.
-- /config partnership: set suggested partnership ping/advertising terms for up to 600, up to 2,000, or the unlimited bracket. By default terms are negotiated, and the bot never sends automatic mass pings.
+- /config partnership: set suggested partnership ping/advertising terms for up to 600, up to 2,000, or the unlimited bracket. By default terms and pings are negotiated in a private ticket; /config partnershipping changes only the suggested ping in the form for new tickets. Staff decide the actual ping.
 - /inviteadmin: positive or negative bonus invite changes.
 - /moderate rank, suspend, restore, blacklist, unblacklist, partnerend, reviewremove, reportclose.
 - /premium: grant membership for N days (0 removes it). Payment processing is not included; staff grant access after their own payment verification.
 - /feature: feature a server for 1–30 days.
-- /giveaway: prize, duration, winner count, optional required invites and role. Entries can be withdrawn. /reroll picks new eligible winners.
+- /giveaway: prize, duration, winner count, optional required invites and role. Set booster:true for an exclusive booster giveaway. Entries can be withdrawn. /reroll picks new eligible winners.
 - /setup: rerun setup to repair missing resources and refresh panels.
 
 ### Invite rewards
@@ -122,7 +128,7 @@ Roles are cumulative and automatically removed if a user's active valid invite c
 - Scheduled ads honor cooldowns and active Premium. If blocked by cooldown, the bot retries for up to a day. Other failures are logged.
 - Invite, ticket, registration, vote and analytics records are private data in the volume. Limit access and establish your retention policy; the file is not encrypted by this app.
 - /setup creates platform infrastructure, but Discord requires the initial bot application, token, invite, role hierarchy and privileged intents to be set by you; the bot cannot do those from inside Discord.
-- This release's offline tests cover the core rank, invite, persistence, cooldown, filtering, voting and command-schema logic. Live Discord permissions, interactions, and Railway deployment need a test-guild smoke test. The pinned dependency could not be fully installed in the build environment because registry access was blocked.
+- This release's 18 offline tests cover rank, invite, persistence, cooldown, filtering, voting, command schema, v1.0 migration, booster status, milestone rewards and duplicate claim protection, partnership ping brackets and ticket approval safeguards. Live Discord permissions, interactions, and Railway deployment need a test-guild smoke test. The pinned dependency could not be fully installed in the build environment because registry access was blocked.
 
 ### Smoke test before opening Star Finder to members
 

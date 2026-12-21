@@ -4,22 +4,27 @@ export const PURPLE=0x9b72ff;
 export const embed=(title,description)=>new EmbedBuilder().setColor(PURPLE).setTitle(title).setDescription(description).setFooter({text:'Star Finder • by 5stars4suko'});
 export const row=(...buttons)=>new ActionRowBuilder().addComponents(...buttons);
 export const btn=(id,label,style=ButtonStyle.Primary)=>new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
-const systemRoles={staff:['Star Finder Staff',0xfecb73],premium:['Star Finder Premium',0xc481ff],verified:['Verified SMP Owner',0x72ebae],advertiser:['SMP Advertiser',0x8ca7ff]};
+const systemRoles={staff:['Star Finder Staff',0xfecb73],premium:['Star Finder Premium',0xc481ff],verified:['Verified SMP Owner',0x72ebae],advertiser:['SMP Advertiser',0x8ca7ff],booster:['Star Booster',0xff73c4],loyalbooster:['Loyal Booster',0xd18cff],legendarybooster:['Legendary Booster',0xff9fec]};
 const groups=[
  ['START HERE',[['welcome','welcome','read'],['rules','rules','read'],['announcements','announcements','read'],['register','register-your-smp','read'],['support','support','read']]],
  ['COMMUNITY',[['general','general','write'],['search','find-an-smp','read'],['featured','featured-servers','read'],['launches','upcoming-smps','read'],['votes','smp-leaderboard','read'],['reviews','server-reviews','read']]],
- ['PARTNERS & RECRUITMENT',[['partners','partnerships','read'],['recruitment','staff-recruitment','read'],['profiles','staff-profiles','read']]],
+ ['PARTNERS & RECRUITMENT',[['partnerrequests','partnership-requests','read'],['partners','partnerships','partnerfeed'],['recruitment','staff-recruitment','read'],['profiles','staff-profiles','read']]],
  ['REWARDS & PREMIUM',[['giveaways','giveaways','read'],['inviteboard','invite-leaderboard','read'],['premium','premium-info','read'],['premiumads','premium-advertising','premium']]],
+ ['STAR BOOSTERS',[['boosterperks','booster-perks','read'],['boosterlounge','booster-lounge','boosterprivate'],['boosterads','booster-advertising','booster'],['boosterpartners','booster-partnerships','booster'],['boostergiveaways','booster-giveaways','read']]],
  ['STAR FINDER STAFF',[['approvals','registration-approvals','staff'],['partnerreview','partnership-approvals','staff'],['reviewqueue','review-approvals','staff'],['reports','server-reports','staff'],['logs','bot-logs','staff'],['transcripts','ticket-transcripts','staff']]]
 ];
-const everyone=(guild,mode)=>({id:guild.id,type:OverwriteType.Role,allow:mode==='staff'?[]:[P.ViewChannel],deny:mode==='staff'?[P.ViewChannel]:mode==='write'?[]:[P.SendMessages]});
+const everyone=(guild,mode)=>({id:guild.id,type:OverwriteType.Role,allow:['staff','boosterprivate'].includes(mode)?[]:[P.ViewChannel],deny:['staff','boosterprivate'].includes(mode)?[P.ViewChannel]:mode==='write'?[]:[P.SendMessages]});
 const bot=(guild)=>({id:guild.client.user.id,type:OverwriteType.Member,allow:[P.ViewChannel,P.SendMessages,P.ReadMessageHistory,P.EmbedLinks,P.AttachFiles,P.ManageMessages,P.ManageChannels]});
 const allowRole=(id)=>({id,type:OverwriteType.Role,allow:[P.ViewChannel,P.SendMessages,P.ReadMessageHistory,P.EmbedLinks,P.AttachFiles]});
 export function unsafeRole(r){return r.permissions.any([P.Administrator,P.ManageGuild,P.ManageRoles,P.ManageChannels,P.ManageMessages,P.ManageWebhooks,P.KickMembers,P.BanMembers,P.ModerateMembers,P.MentionEveryone]);}
-function access(guild,d,mode,tier){
+function access(guild,d,mode,tier,existingChannel=null){
  const arr=[everyone(guild,mode),bot(guild)];
  if(mode==='staff')arr.push(allowRole(d.config.roles.staff));
  if(mode==='premium')arr.push(allowRole(d.config.roles.premium));
+ if(mode==='booster'||mode==='boosterprivate')arr.push(allowRole(d.config.roles.booster));
+ if(mode==='boosterprivate')arr.push(allowRole(d.config.roles.staff));
+ // Preserve a channel-only mention grant on reruns without granting it server-wide.
+ if(mode==='partnerfeed'&&(guild.members.me?.permissions.has(P.MentionEveryone)||existingChannel?.permissionsFor(guild.members.me)?.has(P.MentionEveryone)))arr[1].allow.push(P.MentionEveryone);
  if(tier)arr.push(allowRole(tier.roleId));
  return arr;
 }
@@ -42,7 +47,7 @@ async function channel(guild,store,parent,key,name,mode,tier){
  if(!ch)ch=guild.channels.cache.find(x=>x.type===ChannelType.GuildText&&x.name===name&&x.parentId===parent.id);
  // Only change the dedicated channel itself: never purge or move unrelated channels.
  if(!ch)ch=await guild.channels.create({name,type:ChannelType.GuildText,parent:parent.id,permissionOverwrites:access(guild,d,mode,tier),reason:'Star Finder setup'});
- else {if(ch.type!==ChannelType.GuildText)throw Error(name+' is not a standard text channel.'); await ch.permissionOverwrites.set(access(guild,d,mode,tier),'Star Finder managed channel setup');}
+ else {if(ch.type!==ChannelType.GuildText)throw Error(name+' is not a standard text channel.'); await ch.permissionOverwrites.set(access(guild,d,mode,tier,ch),'Star Finder managed channel setup');}
  if(tier)tier.channelId=ch.id;else d.config.channels[key]=ch.id;
  store.save();return ch;
 }
@@ -75,12 +80,26 @@ export async function setup(guild,store,update){
  await panel(guild,store,'rules',{embeds:[embed('Community rules','• Respect all members. No slurs, harassment, NSFW or harmful links.\n• Advertise only in your assigned rank channel. No unsolicited DMs or spam.\n• Do not fake member counts, reviews, invites or giveaways.\n• Use accurate server information and follow Discord’s Terms.\n• Staff may remove listings that violate these rules.') ]});
  await panel(guild,store,'register',{embeds:[embed('Register your SMP','Submit your server for approval. Star Finder checks the Discord invite’s reported member count and assigns an advertising rank.\n\n'+d.config.tiers.map(t=>'**'+t.name+'** • '+t.min.toLocaleString()+'–'+(t.max?.toLocaleString()??'∞')).join('\n'))],components:[row(btn('panel:register','Register SMP'),btn('panel:mine','My servers',ButtonStyle.Secondary))]});
  await panel(guild,store,'search',{embeds:[embed('Find an SMP','Use /find with optional filters for game mode, version, platform, region, rank and more. Use /vote to support a server.')],components:[row(btn('panel:find','Browse SMPs'))]});
- await panel(guild,store,'support',{embeds:[embed('Star Finder support','Open a private ticket for a registration, partnership, advertising appeal, purchase inquiry or general question.')],components:[row(btn('ticket:general','General'),btn('ticket:registration','Registration'),btn('ticket:partnership','Partnership'),btn('ticket:premium','Premium'),btn('ticket:appeal','Appeal'))]});
- await panel(guild,store,'partners',{embeds:[embed('Partnerships','Apply to partner with Star Finder. Staff review each request and agree on advertising and ping conditions.')],components:[row(btn('panel:partner','Request partnership'))]});
+ await panel(guild,store,'support',{embeds:[embed('Star Finder support','Open a private ticket for a registration, partnership, advertising appeal, purchase inquiry or general question.')],components:[row(btn('ticket:general','General'),btn('ticket:registration','Registration'),btn('panel:partner','Partnership'),btn('ticket:premium','Premium'),btn('ticket:appeal','Appeal'))]});
+ await panel(guild,store,'partnerrequests',{embeds:[embed('Request a partnership','Fill out the form to open a private partnership ticket. Send your ownership proof and requested ping conditions inside that ticket. Staff will review the proof, agree on pings with you, and publish approved advertisements in <#'+d.config.channels.partners+'>.')],components:[row(btn('panel:partner','Request partnership'))]});
+ // Migrate ONLY the old bot-authored request panel from the public ad feed.
+ if(d.panels.partners){
+  const feed=guild.channels.cache.get(d.config.channels.partners);
+  if(feed){
+   let old=null;try{old=await feed.messages.fetch(d.panels.partners);}catch(e){if(e.code!==10008)throw e;}
+   if(old&&old.author?.id===guild.client.user.id&&old.components.some(r=>r.components.some(c=>c.customId==='panel:partner')))await old.delete();
+  }
+  delete d.panels.partners;store.save();
+ }
  await panel(guild,store,'premium',{embeds:[embed('Star Finder Premium','Premium members receive reduced advertising cooldowns, a dedicated promotion channel, ad scheduling and eligibility for featured placements. Open a Premium support ticket for access; staff grant memberships manually. ')],components:[row(btn('ticket:premium','Premium inquiry'))]});
+ await panel(guild,store,'boosterperks',{embeds:[embed('Star Booster Rewards','Thanks for supporting Star Finder! Active boosters receive the Star Booster role, a private lounge, booster-only advertising and partnerships, exclusive giveaways, custom ad colors, a directory badge and a reduced advertising cooldown.\n\n**Loyalty rewards**\n30 days: Loyal Booster role\n90 days: claim 3 featured days\n180 days: claim 7 featured days\n365 days: Legendary Booster role and claim 14 featured days\n\nActive boosters can also request a 7-day featured placement each calendar month. Claims are staff-reviewed and milestones can only be claimed once per account. Premium and booster cooldown benefits do not stack. Use /booster claim with your registered server ID, /booster bump to promote, or /adstyle to customize your advertisement.')],components:[row(btn('panel:booststatus','My booster perks'),btn('panel:boostboard','Booster leaderboard',ButtonStyle.Secondary))]});
+ await panel(guild,store,'boosterlounge',{embeds:[embed('Star Booster Lounge','A private lounge for active boosters. Thank you for supporting Star Finder!')]});
+ await panel(guild,store,'boosterads',{embeds:[embed('Booster advertising','Active boosters with an approved SMP may post an advertisement with their exact registered invite, or use /booster bump. All advertising channels share the same cooldown.') ]});
+ await panel(guild,store,'boosterpartners',{embeds:[embed('Booster partnerships','Exclusive promotion for active boosters with an approved SMP and approved partnership. Use /booster bump channel:Booster partnerships.') ]});
+ await panel(guild,store,'boostergiveaways',{embeds:[embed('Booster giveaways','Staff can launch exclusive giveaways here. Only active server boosters can enter or win.') ]});
  await panel(guild,store,'recruitment',{embeds:[embed('Staff recruitment','Use /recruit with your registered server ID to post openings. Applicants can publish their experience using /profile.') ]});
  await panel(guild,store,'inviteboard',{embeds:[embed('Invite rewards','Bring real members into Star Finder. Bots, repeat joins and young accounts are not rewarded.\n\n'+d.config.rewards.map(r=>r.count+' invites → <@&'+r.roleId+'>').join('\n'))],components:[row(btn('panel:invites','My invites'),btn('panel:inviteboard','Leaderboard',ButtonStyle.Secondary))],allowedMentions:{parse:[]}});
- d.config.setupAt=Date.now();store.save();
+ d.config.setupAt=Date.now();d.config.boosterInstalledAt=Date.now();store.save();
 }
 export async function setRankAccess(guild,store,tier){
  const ch=await guild.channels.fetch(tier.channelId);if(ch?.type!==ChannelType.GuildText)throw Error('Choose a standard text channel.');

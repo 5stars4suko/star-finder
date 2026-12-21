@@ -74,7 +74,7 @@ test('v1.0 data upgrades safely, preserving configuration, registrations and inv
   const old={schema:1,version:1,config:{setupAt:123,channels:{register:'c1'},roles:{staff:'r1'},tiers:structuredClone(tiers),premiumCooldown:0.4},servers:{abc:{id:'abc',status:'approved'}},bonus:{[user]:7},premium:{[user]:time+DAY}};
   fs.writeFileSync(path.join(dir,'guild.json'),JSON.stringify(old));
   const s=new Store(dir,'guild');
-  assert.equal(s.data.schema,2);assert.equal(s.data.config.setupAt,123);
+  assert.equal(s.data.schema,3);assert.equal(s.data.config.setupAt,123);
   assert.equal(s.data.config.channels.register,'c1');assert.equal(s.data.config.roles.staff,'r1');
   assert.equal(s.data.config.premiumCooldown,0.4);assert.equal(s.data.config.boosterCooldown,0.5);
   assert.equal(s.data.servers.abc.status,'approved');assert.equal(s.data.bonus[user],7);

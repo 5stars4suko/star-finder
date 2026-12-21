@@ -3,23 +3,44 @@ import {randomInt} from 'node:crypto';
 import path from 'node:path';
 import {commands} from './commands.js';
 import {Store,rankFor,validateRanges,inviteCode,inviteStats,inferInviter,owned,voteCount,approved,cut,timestamp,adWait,matches,slug,uid,now,HOUR,DAY,activeBooster,boosterDays,updateBooster,desiredBoosterRoles,boosterRoleKeys,boostMilestones,boosterRewardStatus,cooldownMultiplier,partnerPingFor,setPartnerPingRule,partnershipReviewProblem,agreePartnershipTerms} from './core.js';
-import {setup,panel,embed,row,btn,setRankAccess,unsafeRole} from './setup.js';
+import {setup,panel,embed,row,btn,setRankAccess,setSystemChannelAccess,unsafeRole,ticketOverwrites,roleMenuPayload} from './setup.js';
+import {ROLE_CATALOG,STAFF_ROLES,ACTIVITY_ROLES,SPECIAL_ROLES,roleId,roleScopeIds,ticketScope,transcriptKey,activityAward,activityRole,levelForXp,xpForLevel,derivedRecognition,staffAction} from './roles.js';
+import {isAdmin,capabilities,must,mustTicket,staffCommand,selfRoles,moderationCommand,memberIds} from './staff.js';
 
 const TOKEN=process.env.DISCORD_TOKEN,GUILD=process.env.GUILD_ID;
 if(!TOKEN||!/^\d{17,20}$/.test(GUILD||''))throw Error('Set DISCORD_TOKEN and GUILD_ID before starting.');
 const store=new Store(process.env.DATA_DIR||process.env.RAILWAY_VOLUME_MOUNT_PATH||path.resolve('data'),GUILD),d=store.data;
-const client=new Client({intents:[G.Guilds,G.GuildMembers,G.GuildInvites,G.GuildMessages,G.MessageContent],partials:[Partials.Channel,Partials.GuildMember],allowedMentions:{parse:[],repliedUser:false}});
+const client=new Client({intents:[G.Guilds,G.GuildMembers,G.GuildInvites,G.GuildMessages,G.MessageContent,G.GuildVoiceStates],partials:[Partials.Channel,Partials.GuildMember],allowedMentions:{parse:[],repliedUser:false}});
 const error=e=>console.error(new Date().toISOString(),e?.stack||e);
 const getGuild=()=>client.guilds.cache.get(GUILD);
 const ch=async(g,key)=>g.channels.fetch(d.config.channels[key]||'0').catch(()=>null);
 async function send(g,key,payload){const channel=await ch(g,key);if(!channel?.isTextBased())throw Error('Missing '+key+' channel. Run /setup.');return channel.send(payload);}
+async function sendNotified(g,key,roleKey,payload){
+ const channel=await ch(g,key);if(!channel?.isTextBased())throw Error('Missing '+key+' channel.');
+ const id=roleId(d,roleKey),role=id&&g.roles.cache.get(id),me=g.members.me||await g.members.fetchMe();
+ const notify=role&&(role.mentionable||channel.permissionsFor(me)?.has(P.MentionEveryone));
+ return channel.send({...payload,...(notify?{content:'<@&'+id+'>',allowedMentions:{roles:[id]}}:{allowedMentions:{parse:[]}})});
+}
+function isXpSafe(id){
+ if(d.config.tiers.some(t=>t.channelId===id)||Object.values(d.tickets).some(t=>t.channel===id))return false;
+ return !Object.entries(d.config.channels).some(([k,v])=>v===id&&!['general','boosterlounge'].includes(k));
+}
+function activityBoard(){
+ return Object.entries(d.activity).filter(([,v])=>v.active!==false).sort((a,b)=>b[1].xp-a[1].xp).slice(0,15).map(([u,v],i)=>(i+1)+'. <@'+u+'> — Level **'+levelForXp(v.xp)+'** ('+v.xp+' XP)').join('\n')||'No activity XP yet.';
+}
+async function earnXp(m){
+ if(!d.config.staffInstalledAt||!isXpSafe(m.channelId)||d.config.xpExcludedChannels.includes(m.channelId)||!(m.channelId===d.config.channels.general||d.config.xpChannels.includes(m.channelId))||m.webhookId)return;
+ const result=activityAward(d,m.author.id,now(),m.content);if(!result)return;
+ store.save();if(result.levelAfter!==result.levelBefore){await reconcile(m.guild,m.author.id,m.member).catch(error);}
+}
 function partnershipPingSummary(){
  let min=0;return d.config.partnerPingRules.map(v=>{const line=min+'–'+(v.max??'unlimited')+': '+(v.mode==='none'?'No ping':'@'+v.mode);if(v.max!==null)min=v.max+1;return line;}).join('\n');
 }
 async function publishPartner(g,p){
  const channel=await ch(g,'partners');if(!channel?.isTextBased())throw Error('Missing partnerships channel. Run /setup.');
  const mode=p.termsDecided?p.ourPing:partnerPingFor(p.members,d.config.partnerPingRules);
- if(!['none','here','everyone'].includes(mode))throw Error('Partnership ping terms have not been decided.');
+ if(!['none','here','everyone','role'].includes(mode))throw Error('Partnership ping terms have not been decided.');
+ if(mode==='role'){const id=roleId(d,'pingPartnerships'),role=id&&g.roles.cache.get(id),me=await g.members.fetchMe();if(!role||!(role.mentionable||channel.permissionsFor(me)?.has(P.MentionEveryone)))throw Error('Enable Mention Everyone/All Roles for the bot in #partnerships or select no ping.');return channel.send({content:'<@&'+id+'>',allowedMentions:{roles:[id]},embeds:[embed('Partner • '+p.guildName,p.description+'\n'+p.invite+'\nMembers: '+p.members+'\nTerms: '+(p.terms||'Staff approved')+'\nID: '+p.id)]});}
  if(mode!=='none'){
   const me=await g.members.fetchMe();
   if(!channel.permissionsFor(me)?.has(P.MentionEveryone))throw Error('The bot needs Mention @everyone, @here, and All Roles permission in #partnerships to post this bracket. Grant it there, then approve again.');
@@ -32,9 +53,13 @@ async function reply(x,msg){
  if(x.deferred||x.replied)return x.editReply(payload);
  return x.reply({...payload,ephemeral:true});
 }
-const admin=x=>x.memberPermissions?.has(P.Administrator);
-const staff=x=>admin(x)||x.member?.roles?.cache?.has(d.config.roles.staff);
-function requireStaff(x){if(!staff(x))throw Error('This action requires Star Finder staff.');}
+const admin=isAdmin;
+const staff=x=>capabilities(d,x).has('staffView');
+function requireStaff(x,cap='staffView'){must(d,x,cap);}
+function needRoles(){if(!d.config.staffInstalledAt)throw Error('Run /setup to install the new staff and community roles.');}
+function track(x,kind){staffAction(d,x.user.id,kind);store.save();}
+async function modLog(g,title,description){try{await send(g,'modlogs',{embeds:[embed(title,cut(description,4000))]});}catch(e){error(e);}}
+const helpers={reply,log,modLog};
 function needSetup(){if(!d.config.setupAt)throw Error('An administrator must run /setup first.');}
 function record(id){const r=d.servers[id];if(!r)throw Error('Server ID not found. Use /myserver or /find.');return r;}
 function own(x,id,active=true){const r=id?record(id):owned(d,x.user.id,active).length===1?owned(d,x.user.id,active)[0]:null;if(!r||r.owner!==x.user.id)throw Error('Choose one of your server IDs from /myserver.');if(active&&!approved(r))throw Error('Your registration is not approved.');return r;}
@@ -75,10 +100,11 @@ async function reconcile(g,user,knownMember=null){
  if(active.some(r=>r.verified)&&d.config.roles.verified)wanted.add(d.config.roles.verified);
  if(isPremium(user)&&d.config.roles.premium)wanted.add(d.config.roles.premium);
  for(const id of desiredBoosterRoles(d,user))wanted.add(id);
- const all=[...d.config.tiers.map(t=>t.roleId),d.config.roles.advertiser,d.config.roles.verified,d.config.roles.premium,...boosterRoleKeys.map(k=>d.config.roles[k])].filter(Boolean);
+ for(const id of derivedRecognition(d,user))wanted.add(id);
+ const all=[...d.config.tiers.map(t=>t.roleId),d.config.roles.advertiser,d.config.roles.verified,d.config.roles.premium,...boosterRoleKeys.map(k=>d.config.roles[k]),...ACTIVITY_ROLES.map(r=>roleId(d,r.key)),...SPECIAL_ROLES.filter(r=>r.automatic).map(r=>roleId(d,r.key))].filter(Boolean);
  const remove=all.filter(id=>m.roles.cache.has(id)&&!wanted.has(id)),add=[...wanted].filter(id=>!m.roles.cache.has(id));
  if(remove.length)await m.roles.remove(remove,'Star Finder role synchronization');
- if(add.length)await m.roles.add(add,'Star Finder role synchronization');
+ if(add.length){for(const id of add){const r=g.roles.cache.get(id);if(!r?.editable||unsafeRole(r))throw Error('Unsafe or unmanageable automatic role: '+id);}await m.roles.add(add,'Star Finder role synchronization');}
 }
 async function syncRewards(g,user){
  const m=await member(g,user);if(!m)return;const score=inviteStats(d,user).score;
@@ -137,12 +163,7 @@ async function mine(x){
 }
 const ticketCategories=['general','registration','partnership','premium','appeal','report','purchase'];
 async function openTicket(g,owner,category,partnership=null){
- const id=uid(),channel=await g.channels.create({name:'ticket-'+slug(category)+'-'+id.slice(0,5),type:ChannelType.GuildText,parent:d.config.channels['category:support-tickets'],permissionOverwrites:[
- {id:g.id,type:OverwriteType.Role,deny:[P.ViewChannel]},
- {id:owner,type:OverwriteType.Member,allow:[P.ViewChannel,P.SendMessages,P.ReadMessageHistory,P.AttachFiles]},
- {id:d.config.roles.staff,type:OverwriteType.Role,allow:[P.ViewChannel,P.SendMessages,P.ReadMessageHistory,P.AttachFiles]},
- {id:client.user.id,type:OverwriteType.Member,allow:[P.ViewChannel,P.SendMessages,P.ReadMessageHistory,P.ManageChannels,P.AttachFiles]}
- ]});
+ const id=uid(),channel=await g.channels.create({name:'ticket-'+slug(category)+'-'+id.slice(0,5),type:ChannelType.GuildText,parent:d.config.channels['category:support-tickets'],permissionOverwrites:ticketOverwrites(g,d,owner,category)});
  d.tickets[id]={id,owner,category,channel:channel.id,status:'open',last:now(),reminded:false,partner:partnership?.id};
  if(partnership){partnership.ticketId=id;partnership.ticketChannel=channel.id;}
  store.save();
@@ -159,16 +180,16 @@ async function createTicket(x,category){
  await reply(x,'Ticket opened: <#'+channel.id+'>');
 }
 async function closeTicket(x,id){
- const t=d.tickets[id];if(!t||t.status!=='open')throw Error('Ticket is no longer open.');if(t.owner!==x.user.id&&!staff(x))throw Error('Not your ticket.');
+ const t=d.tickets[id];if(!t||t.status!=='open')throw Error('Ticket is no longer open.');if(t.channel!==x.channelId)throw Error('Use Close inside the ticket.');if(t.owner!==x.user.id)mustTicket(d,x,t,!!t.partner&&d.partnerships[t.partner]?.status==='pending');
  const channel=await x.guild.channels.fetch(t.channel);let before,lines=[];
  while(lines.length<1000){const messages=await channel.messages.fetch({limit:100,...(before?{before}:{})});if(!messages.size)break;for(const m of messages.values()){const embedded=m.embeds.map(e=>[e.title,e.description,...(e.fields||[]).map(f=>f.name+': '+f.value)].filter(Boolean).join('\n')).join('\n');lines.push('['+m.createdAt.toISOString()+'] '+m.author.tag+' ('+m.author.id+'): '+m.content+' '+m.attachments.map(a=>a.url).join(' ')+(embedded?'\n'+embedded:''));}before=messages.last().id;if(messages.size<100)break;}
- await send(x.guild,'transcripts',{content:'Ticket '+id+' • '+t.category+' • owner '+t.owner+' • latest '+lines.length+' messages',files:[new AttachmentBuilder(Buffer.from(lines.reverse().join('\n')||'(empty ticket)'),{name:'ticket-'+id+'.txt'})]});
- t.status='closed';t.closed=now();const p=t.partner&&d.partnerships[t.partner];if(p?.status==='pending'){p.status='withdrawn';p.closedAt=now();}store.save();await reply(x,'Ticket transcript saved. Closing channel.');await channel.delete('Star Finder closed ticket');
+ await send(x.guild,d.config.staffInstalledAt?transcriptKey(t.category):'transcripts',{content:'Ticket '+id+' • '+t.category+' • owner '+t.owner+' • latest '+lines.length+' messages',files:[new AttachmentBuilder(Buffer.from(lines.reverse().join('\n')||'(empty ticket)'),{name:'ticket-'+id+'.txt'})]});
+ t.status='closed';t.closed=now();if(t.owner!==x.user.id)track(x,'support.closed');const p=t.partner&&d.partnerships[t.partner];if(p?.status==='pending'){p.status='withdrawn';p.closedAt=now();}store.save();await reply(x,'Ticket transcript saved. Closing channel.');await channel.delete('Star Finder closed ticket');
 }
 async function feature(g,r,days){
  if(!approved(r))throw Error('Only approved SMPs can be featured.');
- const m=await send(g,'featured',{embeds:[serverEmbed(r,'Featured SMP • '+r.name)],components:[row(btn('join:'+r.id,'Join SMP'))]});
- d.features[uid()]={server:r.id,message:m.id,expires:now()+days*DAY};store.save();
+ const m=await sendNotified(g,'featured','pingFeatured',{embeds:[serverEmbed(r,'Featured SMP • '+r.name)],components:[row(btn('join:'+r.id,'Join SMP'))]});
+ d.features[uid()]={server:r.id,message:m.id,expires:now()+days*DAY};store.save();await reconcile(g,r.owner).catch(error);
 }
 // Discord premium_since is the source of truth, never the manually assignable reward role.
 async function syncBoosterMember(m,announce=false){
@@ -263,10 +284,16 @@ async function handleCommand(x){
  const o=opts(x),name=x.commandName,id=o.s('id'); // undefined option names are safe in discord.js
  if(name==='setup'){
   if(!admin(x))throw Error('Administrator permission required.');
-  await setup(x.guild,store,content=>reply(x,content));await refreshSnapshot(x.guild);await reply(x,'Syncing existing server boosters...');const summary=await syncBoosterRoster(x.guild).catch(e=>{error(e);return null;});await reply(x,'✅ Star Finder setup complete. Roles, permissions, channels and panels are ready. Assign the **Star Finder Staff** role to your moderators. Use /staradmin to configure.'+(summary?' Booster sync: '+summary.active+' active, '+summary.failed+' role-sync warnings.':' Existing booster sync could not be completed; check SERVER MEMBERS INTENT, role hierarchy and logs. Hourly sync will retry.'));return;
+  await setup(x.guild,store,content=>reply(x,content));for(const u of new Set([...Object.values(d.partnerships).map(p=>p.owner),...Object.values(d.servers).map(r=>r.owner),...Object.keys(d.activity)]))await reconcile(x.guild,u).catch(error);await refreshSnapshot(x.guild);await reply(x,'Syncing existing server boosters...');const summary=await syncBoosterRoster(x.guild).catch(e=>{error(e);return null;});await reply(x,'✅ Star Finder setup complete. Roles, permissions, channels and panels are ready. Assign each staff member their specific department rank. Legacy Star Finder Staff is support-only. Use /staradmin to configure.'+(summary?' Booster sync: '+summary.active+' active, '+summary.failed+' role-sync warnings.':' Existing booster sync could not be completed; check SERVER MEMBERS INTENT, role hierarchy and logs. Hourly sync will retry.')+(d.config.staffHierarchyWarning?' Staff ordering needs review: '+d.config.staffHierarchyWarning:'')+(d.config.ticketMigrationWarnings?' Some existing ticket permissions need manual review: '+d.config.ticketMigrationWarnings:''));return;
  }
  needSetup();
  switch(name){
+  case 'roles':needRoles();return reply(x,roleMenuPayload(d));
+  case 'rank':{needRoles();const user=o.u('user')?.id||x.user.id,a=d.activity[user]||{xp:0,messages:0},level=levelForXp(a.xp),role=activityRole(d,user);return reply(x,{embeds:[embed('Activity rank','<@'+user+'> • Level **'+level+'**\nXP: '+a.xp+' / '+xpForLevel(level+1)+'\nEligible messages: '+a.messages+'\nCurrent rank: '+(role?.name||'None yet'))]});}
+  case 'levelleaderboard':needRoles();return reply(x,{embeds:[embed('Activity leaderboard',activityBoard())]});
+  case 'staff':needRoles();return staffCommand(x,d,store,helpers);
+  case 'mod':needRoles();return moderationCommand(x,d,store,helpers);
+  case 'announce':{needRoles();const topic=o.s('topic');requireStaff(x,topic==='pingEvents'?'events':'management');await sendNotified(x.guild,'announcements',topic,{embeds:[embed('Star Finder announcement',cut(o.s('message'),3500))]});track(x,'community.announcement');return reply(x,'Announcement posted.');}
   case 'advertise':return x.showModal(registration());
   case 'myserver':return mine(x);
   case 'editad':return x.showModal(registration(own(x,id,false)));
@@ -280,7 +307,7 @@ async function handleCommand(x){
   case 'find':return browse(x,{text:Object.fromEntries(['type','version','platform','region','access','rank','query'].map(k=>[k,o.s(k)])),minimum:o.i('minimum')});
   case 'invites':return reply(x,{embeds:[embed('Invite statistics',stats(o.u('user')?.id||x.user.id))]});
   case 'inviteleaderboard':return reply(x,{embeds:[embed('Invite leaderboard',board(x.guild))]});
-  case 'inviteadmin':{requireStaff(x);const u=o.u('user').id;d.bonus[u]=(d.bonus[u]||0)+o.i('amount');store.save();await syncRewards(x.guild,u);await log(x.guild,'Invite bonus updated',u+' • '+o.i('amount'));return reply(x,stats(u));}
+  case 'inviteadmin':{requireStaff(x,'inviteAdmin');const u=o.u('user').id;d.bonus[u]=(d.bonus[u]||0)+o.i('amount');store.save();await syncRewards(x.guild,u);await log(x.guild,'Invite bonus updated',u+' • '+o.i('amount'));return reply(x,stats(u));}
   case 'vote':return vote(x,id);
   case 'leaderboard':return reply(x,{embeds:[embed('Monthly SMP leaderboard',voteBoard())]});
   case 'review':{
@@ -294,26 +321,26 @@ async function handleCommand(x){
    const l={id:uid(),server:id,time,interested:[],done:false};d.launches[l.id]=l;store.save();
    const m=await send(x.guild,'launches',{embeds:[embed('Launching soon • '+r.name,'Launches <t:'+Math.floor(time/1000)+':F> ('+timestamp(time)+')\n'+r.invite)],components:[row(btn('launch:'+l.id,'Remind me'),btn('join:'+id,'Join SMP',ButtonStyle.Secondary))]});l.message=m.id;store.save();return reply(x,'Launch registered.');
   }
-  case 'feature':{requireStaff(x);const days=o.i('days');if(days<1||days>30)throw Error('Choose 1–30 days.');await feature(x.guild,record(id),days);return reply(x,'SMP featured.');}
-  case 'premium':{requireStaff(x);const days=o.i('days'),user=o.u('user').id;if(days<0||days>3650)throw Error('Days must be 0–3650.');if(!days)delete d.premium[user];else d.premium[user]=now()+days*DAY;store.save();await reconcile(x.guild,user);return reply(x,days?'Premium active until '+timestamp(d.premium[user])+'.':'Premium removed.');}
+  case 'feature':{requireStaff(x,'feature');const days=o.i('days');if(days<1||days>30)throw Error('Choose 1–30 days.');await feature(x.guild,record(id),days);track(x,'advertising.feature');return reply(x,'SMP featured.');}
+  case 'premium':{requireStaff(x,'premium');const days=o.i('days'),user=o.u('user').id;if(days<0||days>3650)throw Error('Days must be 0–3650.');if(!days)delete d.premium[user];else d.premium[user]=now()+days*DAY;store.save();await reconcile(x.guild,user);return reply(x,days?'Premium active until '+timestamp(d.premium[user])+'.':'Premium removed.');}
   case 'adstyle':{const r=own(x,id);if(boosterReady())await refreshBooster(x.guild,x.user.id);if(!hasAdStyle(x.user.id))throw Error('Custom ad styling requires an active boost or Premium.');const color=o.s('color').replace(/^#/,'');if(!/^[\da-f]{6}$/i.test(color))throw Error('Enter six hexadecimal digits, like A080FF.');r.style={color:parseInt(color,16),headline:cut(o.s('headline'),120)};store.save();return reply(x,'Custom ad styling saved.');}
   case 'requestfeature':{const r=own(x,id);if(!isPremium(x.user.id))throw Error('Premium is required.');const month=new Date().toISOString().slice(0,7),key='feature:'+x.user.id+':'+month;if(d.monthly[key])throw Error('Monthly featured placement already requested.');d.monthly[key]={server:id,status:'pending',source:'premium'};store.save();await send(x.guild,'approvals',{embeds:[serverEmbed(r,'Premium featured request')],components:[row(btn('featureok:'+id,'Approve',ButtonStyle.Success),btn('featureno:'+id,'Reject',ButtonStyle.Danger))]});return reply(x,'Monthly featured request sent to staff.');}
   case 'schedulead':{const r=own(x,id);if(!isPremium(x.user.id))throw Error('Scheduling requires Premium.');const time=parseDate(o.s('date'));if(time>d.premium[x.user.id])throw Error('Your premium expires before this date.');if(Object.values(d.scheduled).some(a=>a.server===id&&!a.done))throw Error('A scheduled advertisement already exists.');d.scheduled[uid()]={server:r.id,time,done:false};store.save();return reply(x,'Advertisement scheduled '+timestamp(time)+'.');}
   case 'analytics':{const r=own(x,id,false),a=r.analytics;return reply(x,{embeds:[embed('Analytics • '+r.name,'Posts: '+a.posts+'\nDirectory appearances: '+a.views+'\nJoin-button clicks: '+a.clicks+'\nVotes: '+voteCount(d,id)+'\nLatest rank: '+rank(r)?.name+'\nHighest recorded members: '+Math.max(r.members,...a.history.map(h=>h.members))+'\nRecent count history: '+a.history.slice(-7).map(h=>h.members+' ('+new Date(h.time).toISOString().slice(0,10)+')').join(', '))]});}
   case 'verify':{const r=own(x,id);await send(x.guild,'approvals',{embeds:[serverEmbed(r,'Verification request • '+r.name).addFields({name:'Ownership evidence',value:cut(o.s('proof'),1000)})],components:[row(btn('verifyok:'+id,'Verify ownership',ButtonStyle.Success),btn('verifyno:'+id,'Reject',ButtonStyle.Danger))]});return reply(x,'Verification request sent to staff.');}
   case 'ticket':return createTicket(x,o.s('category').toLowerCase());
-  case 'giveaway':{requireStaff(x);const minutes=o.i('minutes'),winners=o.i('winners'),invites=o.i('invites')||0;if(minutes<1||minutes>43200||winners<1||winners>20||invites<0)throw Error('Invalid duration, winner count or invite requirement.');
-   const booster=o.b('booster')===true;if(booster)needBoosterSetup();const a={id:uid(),prize:cut(o.s('prize'),160),time:now()+minutes*60000,winners,invites,role:o.r('role')?.id,entries:[],status:'open',booster,channelKey:booster?'boostergiveaways':'giveaways'};const m=await send(x.guild,a.channelKey,{embeds:[embed('Giveaway • '+a.prize,'Ends '+timestamp(a.time)+'\nWinners: '+winners+'\nRequired valid invites: '+invites+(booster?'\nActive server boost required.':'')+'\nID: '+a.id)],components:[row(btn('giveaway:'+a.id,'Enter / leave'))]});a.message=m.id;d.giveaways[a.id]=a;store.save();return reply(x,'Giveaway started: '+a.id);}
-  case 'reroll':{requireStaff(x);const a=d.giveaways[id];if(!a||a.status!=='ended')throw Error('Choose an ended giveaway ID.');await finishGiveaway(x.guild,a,true);return reply(x,'Giveaway rerolled.');}
+  case 'giveaway':{requireStaff(x,'events');const minutes=o.i('minutes'),winners=o.i('winners'),invites=o.i('invites')||0;if(minutes<1||minutes>43200||winners<1||winners>20||invites<0)throw Error('Invalid duration, winner count or invite requirement.');
+   const booster=o.b('booster')===true;if(booster)needBoosterSetup();const a={id:uid(),prize:cut(o.s('prize'),160),time:now()+minutes*60000,winners,invites,role:o.r('role')?.id,entries:[],status:'open',booster,channelKey:booster?'boostergiveaways':'giveaways'};const m=await (booster?send:((g,k,p)=>sendNotified(g,k,'pingGiveaways',p)))(x.guild,a.channelKey,{embeds:[embed('Giveaway • '+a.prize,'Ends '+timestamp(a.time)+'\nWinners: '+winners+'\nRequired valid invites: '+invites+(booster?'\nActive server boost required.':'')+'\nID: '+a.id)],components:[row(btn('giveaway:'+a.id,'Enter / leave'))]});a.message=m.id;d.giveaways[a.id]=a;track(x,'community.giveaway');return reply(x,'Giveaway started: '+a.id);}
+  case 'reroll':{requireStaff(x,'events');const a=d.giveaways[id];if(!a||a.status!=='ended')throw Error('Choose an ended giveaway ID.');await finishGiveaway(x.guild,a,true);track(x,'community.reroll');return reply(x,'Giveaway rerolled.');}
   case 'staradmin':return adminPanel(x);
   case 'config':return configure(x,o);
   case 'moderate':return moderate(x,o);
-  case 'help':return reply(x,{embeds:[embed('Star Finder commands','**Discovery** /find /vote /review /leaderboard\n**Owners** /advertise /myserver /editad /bump /cooldown /launch /recruit /verify /analytics /schedulead\n**Community** /invites /inviteleaderboard /partner /profile /ticket /reportserver /booster status /booster bump /booster claim /booster leaderboard\n**Admins** /setup /staradmin /config /moderate /inviteadmin /feature /premium /giveaway /reroll')]});
+  case 'help':return reply(x,{embeds:[embed('Star Finder commands','**Discovery** /find /vote /review /leaderboard\n**Owners** /advertise /myserver /editad /bump /cooldown /launch /recruit /verify /analytics /schedulead\n**Community** /invites /inviteleaderboard /partner /profile /ticket /reportserver /booster status /booster bump /booster claim /booster leaderboard /rank /levelleaderboard /roles\n**Staff** /staff /mod /announce\n**Admins** /setup /staradmin /config /moderate /inviteadmin /feature /premium /giveaway /reroll')]});
   default:throw Error('Unknown command.');
  }
 }
 async function adminPanel(x){
- requireStaff(x);
+ if(!admin(x))throw Error('Administrator permission required.');
  return reply(x,{embeds:[embed('Star Finder administration','**Configuration**\n/config tier — role, channel, time and boundaries\n/config reward — invite milestones\n/config channel / role — system assignments\n/config settings — approval, account age, premium/booster cooldown, rotation\n/config partnershipping — suggested ping brackets by member count\n\n**Management**\n/moderate — suspend, restore, blacklist, rank overrides, partnership termination, reports\n/premium • /feature • /inviteadmin • /giveaway\n\nRegistered SMPs: '+Object.keys(d.servers).length+' • Pending: '+Object.values(d.servers).filter(r=>r.status==='pending').length+'\n\nChannel keys: '+Object.keys(d.config.channels).filter(k=>!k.startsWith('category:')).join(', ')+'\nRole keys: '+Object.keys(d.config.roles).join(', '))],
  components:[row(btn('admin:tiers','Ranks'),btn('admin:rewards','Invite rewards'),btn('admin:pending','Pending registrations'),btn('admin:settings','Settings'))]});
 }
@@ -329,14 +356,14 @@ async function configure(x,o){
   if(max!==null&&index<clone.length-1)clone[index+1].min=max+1;
   if(!validateRanges(clone))throw Error('Ranges must cover zero to infinity without gaps or overlaps.');
   if(cooldown!==null){if(cooldown<0||cooldown>604800)throw Error('Cooldown must be between 0 and 604800 seconds.');ct.cooldown=cooldown;}
-  if(o.r('role')){if(!o.r('role').editable||unsafeRole(o.r('role'))||clone.some(v=>v!==ct&&v.roleId===o.r('role').id)||Object.values(d.config.roles).includes(o.r('role').id)||d.config.rewards.some(v=>v.roleId===o.r('role').id))throw Error('Choose a unique manageable non-administrator role.');ct.roleId=o.r('role').id;}
+  if(o.r('role')){if(Object.values(d.config.catalogRoles).includes(o.r('role').id))throw Error('Choose a role outside the staff/community catalog.');if(!o.r('role').editable||unsafeRole(o.r('role'))||clone.some(v=>v!==ct&&v.roleId===o.r('role').id)||Object.values(d.config.roles).includes(o.r('role').id)||d.config.rewards.some(v=>v.roleId===o.r('role').id))throw Error('Choose a unique manageable non-administrator role.');ct.roleId=o.r('role').id;}
   if(o.c('channel')){if(o.c('channel').type!==ChannelType.GuildText||clone.some(v=>v!==ct&&v.channelId===o.c('channel').id)||Object.values(d.config.channels).includes(o.c('channel').id))throw Error('Choose a unique text channel.');ct.channelId=o.c('channel').id;}
   const priorRole=t.roleId,priorChannel=t.channelId;d.config.tiers=clone;store.save();await setRankAccess(x.guild,store,ct);
   if(priorChannel!==ct.channelId){const old=await x.guild.channels.fetch(priorChannel).catch(()=>null);if(old)await old.permissionOverwrites.delete(priorRole).catch(error);}
   if(priorRole!==ct.roleId){const old=x.guild.roles.cache.get(priorRole);if(old)for(const m of old.members.values())await m.roles.remove(priorRole,'Rank role replaced');}
   for(const user of new Set(Object.values(d.servers).map(r=>r.owner)))await reconcile(x.guild,user);
  }else if(sub==='reward'){
-  const count=o.i('count'),r=o.r('role');if(count<1||!r.editable||unsafeRole(r)||d.config.tiers.some(t=>t.roleId===r.id)||Object.values(d.config.roles).includes(r.id)||d.config.rewards.some(t=>t.roleId===r.id&&t.count!==count))throw Error('Use a positive milestone and unique manageable role.');
+  const count=o.i('count'),r=o.r('role');if(Object.values(d.config.catalogRoles).includes(r.id))throw Error('Choose a role outside the staff/community catalog.');if(count<1||!r.editable||unsafeRole(r)||d.config.tiers.some(t=>t.roleId===r.id)||Object.values(d.config.roles).includes(r.id)||d.config.rewards.some(t=>t.roleId===r.id&&t.count!==count))throw Error('Use a positive milestone and unique manageable role.');
   const prior=d.config.rewards.find(x=>x.count===count);if(prior&&prior.roleId!==r.id){const old=x.guild.roles.cache.get(prior.roleId);if(old)for(const m of old.members.values())await m.roles.remove(old,'Invite milestone changed');}
   d.config.rewards=d.config.rewards.filter(x=>x.count!==count);d.config.rewards.push({count,name:r.name,roleId:r.id});d.config.rewards.sort((a,b)=>a.count-b.count);store.save();
   for(const u of new Set([...Object.values(d.invites).map(v=>v.inviter),...Object.keys(d.bonus)].filter(Boolean)))await syncRewards(x.guild,u);
@@ -344,9 +371,9 @@ async function configure(x,o){
   const key=o.s('key'),channel=o.c('channel');if(!d.config.channels[key]||key.startsWith('category:')||channel.type!==ChannelType.GuildText)throw Error('Choose a valid channel key and standard text channel.');
   if(d.config.tiers.some(t=>t.channelId===channel.id)||Object.entries(d.config.channels).some(([k,v])=>k!==key&&v===channel.id))throw Error('Choose a unique channel.');
   if(['approvals','partnerreview','reviewqueue','reports','logs','transcripts'].includes(key)&&channel.permissionsFor(x.guild.roles.everyone)?.has(P.ViewChannel))throw Error('Staff logs and reports must be private before assigning the channel.');
-  d.config.channels[key]=channel.id;delete d.panels[key];store.save();
+  await setSystemChannelAccess(x.guild,store,key,channel);d.config.channels[key]=channel.id;delete d.panels[key];store.save();
  }else if(sub==='role'){
-  const key=o.s('key'),r=o.r('role');if(!d.config.roles[key]||!r.editable||unsafeRole(r)||d.config.tiers.some(v=>v.roleId===r.id)||d.config.rewards.some(v=>v.roleId===r.id)||Object.entries(d.config.roles).some(([k,v])=>k!==key&&v===r.id))throw Error('Choose a valid key and unique manageable non-admin role.');
+  const key=o.s('key'),r=o.r('role');if(Object.values(d.config.catalogRoles).includes(r.id))throw Error('Choose a role outside the staff/community catalog.');if(!d.config.roles[key]||!r.editable||unsafeRole(r)||d.config.tiers.some(v=>v.roleId===r.id)||d.config.rewards.some(v=>v.roleId===r.id)||Object.entries(d.config.roles).some(([k,v])=>k!==key&&v===r.id))throw Error('Choose a valid key and unique manageable non-admin role.');
   const prior=d.config.roles[key];d.config.roles[key]=r.id;store.save();
   if(key!=='staff'){const old=x.guild.roles.cache.get(prior);if(old)for(const m of old.members.values())await m.roles.remove(prior,'System role replaced');for(const u of new Set([...Object.values(d.servers).map(v=>v.owner),...Object.keys(d.premium),...Object.keys(d.boosters)]))await reconcile(x.guild,u);}
   return reply(x,'Role configured. Run /setup to refresh managed channel access. Assign the new staff role to moderators manually.');
@@ -354,6 +381,8 @@ async function configure(x,o){
   const max=o.i('maximum'),bracket=d.config.partnerTerms.find(v=>v.max===(max===-1?null:max));if(!bracket)throw Error('Use 600, 2000, or -1.');bracket.terms=cut(o.s('terms'),150);
  }else if(sub==='partnershipping'){
   d.config.partnerPingRules=setPartnerPingRule(d.config.partnerPingRules,o.i('maximum'),o.s('mode'));store.save();await log(x.guild,'Suggested partnership pings changed',partnershipPingSummary());return reply(x,{embeds:[embed('Suggested partnership pings',partnershipPingSummary())]});
+ }else if(sub==='xp'){
+  const amount=o.i('amount'),cooldown=o.i('cooldown'),enabled=o.b('enabled'),channel=o.c('channel'),include=o.b('channelenabled');if(amount!==null&&(amount<1||amount>100)||cooldown!==null&&(cooldown<15||cooldown>3600))throw Error('Choose XP amount 1–100 and cooldown 15–3600 seconds.');if(enabled!==null)d.config.xpEnabled=enabled;if(amount!==null)d.config.xpAmount=amount;if(cooldown!==null)d.config.xpCooldown=cooldown;if(channel){if(channel.type!==ChannelType.GuildText||!isXpSafe(channel.id)||!channel.permissionsFor(x.guild.roles.everyone)?.has(P.ViewChannel))throw Error('Choose a community discussion channel, not a managed ad, staff or ticket channel.');if(include===null)throw Error('Set channelenabled true or false.');d.config.xpChannels=d.config.xpChannels.filter(id=>id!==channel.id);d.config.xpExcludedChannels=d.config.xpExcludedChannels.filter(id=>id!==channel.id);if(include)d.config.xpChannels.push(channel.id);else d.config.xpExcludedChannels.push(channel.id);}
  }else if(sub==='settings'){
   const a=o.i('minage'),p=o.i('premiumpercent'),b=o.i('boosterpercent');if(a!==null&&(a<0||a>365)||p!==null&&(p<1||p>100)||b!==null&&(b<1||b>100))throw Error('Invalid account age or cooldown percent.');
   if(a!==null)d.config.minAgeDays=a;if(p!==null)d.config.premiumCooldown=p/100;if(b!==null)d.config.boosterCooldown=b/100;
@@ -363,8 +392,8 @@ async function configure(x,o){
 }
 async function removePublic(g,key,id){if(!id)return;const channel=await ch(g,key);const msg=await channel?.messages.fetch(id).catch(()=>null);if(msg)await msg.delete().catch(error);}
 async function moderate(x,o){
- requireStaff(x);const sub=x.options.getSubcommand(),id=o.s('id');
- if(sub==='partnerend'){const p=d.partnerships[id];if(!p)throw Error('Partnership not found.');p.status='ended';await removePublic(x.guild,'partners',p.message);}
+ const sub=x.options.getSubcommand(),id=o.s('id');requireStaff(x,sub==='partnerend'?'partnerDecide':sub==='reviewremove'?'review':sub==='reportclose'?'report':'adModerate');
+ if(sub==='partnerend'){const p=d.partnerships[id];if(!p)throw Error('Partnership not found.');p.status='ended';store.save();await removePublic(x.guild,'partners',p.message);await reconcile(x.guild,p.owner).catch(error);}
  else if(sub==='reviewremove'){const v=d.reviews[id];if(!v)throw Error('Review not found.');v.status='removed';await removePublic(x.guild,'reviews',v.message);}
  else if(sub==='reportclose'){const v=d.reports[id];if(!v)throw Error('Report not found.');v.status='resolved';v.resolution=o.s('resolution');}
  else if(sub==='unblacklist'){delete d.blacklist[o.s('guildid')];}
@@ -375,7 +404,7 @@ async function moderate(x,o){
   if(sub==='restore'){if(d.blacklist[r.guildId])throw Error('Unblacklist this Discord first.');if(r.status!=='suspended')throw Error('Only suspended records can be restored.');r.status='approved';delete r.suspension;}
   store.save();await reconcile(x.guild,r.owner);
  }
- store.save();await log(x.guild,'Moderation action',sub+' • '+(id||o.s('guildid'))+' • '+x.user.id);return reply(x,'Moderation action recorded.');
+ track(x,sub==='partnerend'?'partnership.ended':sub==='reportclose'?'moderation.report':'advertising.'+sub);await log(x.guild,'Moderation action',sub+' • '+(id||o.s('guildid'))+' • '+x.user.id);return reply(x,'Moderation action recorded.');
 }
 async function handleModal(x){
  needSetup();const [action,id]=x.customId.split(':'),f=n=>x.fields.getTextInputValue(n).trim();
@@ -392,7 +421,7 @@ async function handleModal(x){
   return reply(x,'Partnership ticket opened: <#'+channel.id+'>. Send your ownership proof and requested pings there.');
  }
  if(action==='partnerterms'){
-  requireStaff(x);const p=d.partnerships[id];if(!p||p.status!=='pending'||p.ticketChannel!==x.channelId||d.tickets[p.ticketId]?.status!=='open')throw Error('Set terms inside the open partnership ticket.');
+  requireStaff(x,'partnerDecide');const p=d.partnerships[id];if(!p||p.status!=='pending'||p.ticketChannel!==x.channelId||d.tickets[p.ticketId]?.status!=='open')throw Error('Set terms inside the open partnership ticket.');
   agreePartnershipTerms(p,{ourPing:f('ourping'),partnerPing:f('partnerping'),conditions:f('conditions'),proof:f('proof'),staff:x.user.id});store.save();
   await x.channel.send({embeds:[embed('Agreed partnership terms',p.terms+'\n\nOwnership evidence reviewed by staff. Staff can now approve and publish, or revise these terms before posting.')],allowedMentions:{parse:[]}});
   return reply(x,'Terms saved. An administrator or Star Finder staff member can now approve the partnership.');
@@ -409,7 +438,7 @@ async function handleModal(x){
   record(id);if(Object.values(d.reports).some(v=>v.server===id&&v.user===x.user.id&&v.status==='open'))throw Error('You already have an open report for this SMP.');
   const r={id:uid(),server:id,user:x.user.id,reason:f('reason'),evidence:f('evidence'),status:'open',created:now()};d.reports[r.id]=r;store.save();await send(x.guild,'reports',{embeds:[embed('SMP report • '+r.id,r.reason+'\n'+r.evidence+'\nServer: '+id+'\nReporter: <@'+r.user+'>')],components:[row(btn('reportclose:'+r.id,'Resolve',ButtonStyle.Success))]});return reply(x,'Report privately submitted to staff.');
  }
- if(action==='resolve'){requireStaff(x);const r=d.reports[id];if(!r||r.status!=='open')throw Error('Report already resolved.');r.status='resolved';r.resolution=f('resolution');store.save();return reply(x,'Report resolved.');}
+ if(action==='resolve'){requireStaff(x,'report');const r=d.reports[id];if(!r||r.status!=='open')throw Error('Report already resolved.');r.status='resolved';r.resolution=f('resolution');track(x,'moderation.report');return reply(x,'Report resolved.');}
  throw Error('Unknown form.');
 }
 async function handleButton(x){
@@ -419,23 +448,23 @@ async function handleButton(x){
   if(id==='invites')return reply(x,{embeds:[embed('Invite statistics',stats(x.user.id))]});if(id==='inviteboard')return reply(x,{embeds:[embed('Invite leaderboard',board(x.guild))]});
   if(id==='booststatus')return boosterStatus(x);if(id==='boostboard'){needBoosterSetup();return reply(x,{embeds:[embed('Star Booster leaderboard',boosterBoard())]});}
  }
- if(action==='admin'){requireStaff(x);if(id==='tiers')return reply(x,{embeds:[embed('Advertising tiers',d.config.tiers.map(t=>t.name+' • '+t.min+'–'+(t.max??'∞')+' • '+t.cooldown+'s • <#'+t.channelId+'>').join('\n'))]});
+ if(action==='admin'){if(!admin(x))throw Error('Administrator permission required.');if(id==='tiers')return reply(x,{embeds:[embed('Advertising tiers',d.config.tiers.map(t=>t.name+' • '+t.min+'–'+(t.max??'∞')+' • '+t.cooldown+'s • <#'+t.channelId+'>').join('\n'))]});
   if(id==='rewards')return reply(x,{embeds:[embed('Invite rewards',d.config.rewards.map(t=>t.count+' → <@&'+t.roleId+'>').join('\n'))]});
   if(id==='pending')return reply(x,{embeds:[embed('Pending registrations',Object.values(d.servers).filter(r=>r.status==='pending').slice(0,25).map(r=>r.name+' • '+r.id+' • '+r.members+' members').join('\n')||'No pending registrations.')]});
   return reply(x,{embeds:[embed('Settings','Approval: '+d.config.reviewRequired+'\nMultiple servers: '+d.config.allowMultiple+'\nMin account age: '+d.config.minAgeDays+' days\nPremium cooldown: '+d.config.premiumCooldown*100+'%\nBooster cooldown: '+d.config.boosterCooldown*100+'%\nWeekly rotation: '+d.config.weeklyFeature+'\n\nPartnership ping rules:\n'+partnershipPingSummary()+'\nUse /config settings or /config partnershipping to edit.')]});
  }
  if(action==='ticket')return createTicket(x,id);
- if(action==='claim'){requireStaff(x);const t=d.tickets[id];if(!t||t.status!=='open')throw Error('Ticket closed.');if(t.claimed&&t.claimed!==x.user.id)throw Error('Already claimed.');t.claimed=x.user.id;store.save();await x.channel.send('Ticket claimed by <@'+x.user.id+'>.');return reply(x,'Ticket claimed.');}
+ if(action==='claim'){const t=d.tickets[id];mustTicket(d,x,t);if(!t||t.status!=='open')throw Error('Ticket closed.');if(t.claimed&&t.claimed!==x.user.id)throw Error('Already claimed.');if(t.claimed===x.user.id)return reply(x,'You already claimed this ticket.');t.claimed=x.user.id;track(x,'support.claimed');await x.channel.send('Ticket claimed by <@'+x.user.id+'>.');return reply(x,'Ticket claimed.');}
  if(action==='close')return closeTicket(x,id);
  if(action==='join'){const r=record(id);if(!approved(r))throw Error('This listing is inactive.');r.analytics.clicks++;store.save();return reply(x,'Join **'+r.name+'**: '+r.invite);}
  if(action==='vote')return vote(x,id);
  if(action==='launch'){const l=d.launches[id];if(!l||l.done)throw Error('Launch already ended.');if(l.interested.includes(x.user.id)){l.interested=l.interested.filter(u=>u!==x.user.id);store.save();return reply(x,'Launch reminder removed.');}l.interested.push(x.user.id);store.save();return reply(x,'Launch reminder enabled. Allow server DMs to receive it.');}
  if(action==='giveaway'){const a=d.giveaways[id];if(!a||a.status!=='open'||a.time<=now())throw Error('Giveaway is closed.');if(a.entries.includes(x.user.id)){a.entries=a.entries.filter(u=>u!==x.user.id);store.save();return reply(x,'Entry withdrawn.');}if(inviteStats(d,x.user.id).score<a.invites||a.role&&!x.member.roles.cache.has(a.role)||a.booster&&!await refreshBooster(x.guild,x.user.id))throw Error('You do not meet giveaway requirements.');a.entries.push(x.user.id);store.save();return reply(x,'Giveaway entry recorded.');}
- requireStaff(x);
+ const access={reportclose:'report',partnerterms:'partnerDecide',boostok:'feature',boostno:'feature',featureok:'feature',featureno:'feature',approve:'adDecide',reject:'adDecide',verifyok:'adDecide',verifyno:'adDecide',partnerok:'partnerDecide',partnerno:'partnerDecide',reviewok:'review',reviewno:'review'};if(!access[action])throw Error('Unknown action.');requireStaff(x,access[action]);
  if(action==='reportclose')return x.showModal(modal('resolve:'+id,'Resolve report',field('resolution','Resolution',TextInputStyle.Paragraph,'',1200)));
  if(action==='partnerterms'){
   const p=d.partnerships[id];if(!p||p.status!=='pending'||p.ticketChannel!==x.channelId||d.tickets[p.ticketId]?.status!=='open')throw Error('Set terms inside the open partnership ticket.');
-  return x.showModal(modal('partnerterms:'+id,'Decide partnership terms',field('ourping','Star Finder ping: none / here / everyone',TextInputStyle.Short,p.ourPing||partnerPingFor(p.members,d.config.partnerPingRules),12),field('partnerping','Partner’s agreed ping',TextInputStyle.Short,p.partnerPing||'',100),field('conditions','Additional agreed conditions',TextInputStyle.Paragraph,p.conditions||'',500,false),field('proof','Ownership proof reviewed? Type YES',TextInputStyle.Short,'',3)));
+  return x.showModal(modal('partnerterms:'+id,'Decide partnership terms',field('ourping','Our ping: none / here / everyone / role',TextInputStyle.Short,p.ourPing||partnerPingFor(p.members,d.config.partnerPingRules),12),field('partnerping','Partner’s agreed ping',TextInputStyle.Short,p.partnerPing||'',100),field('conditions','Additional agreed conditions',TextInputStyle.Paragraph,p.conditions||'',500,false),field('proof','Ownership proof reviewed? Type YES',TextInputStyle.Short,'',3)));
  }
  if(action==='boostok'||action==='boostno'){
   const claim=d.boosterClaims[id];if(!claim||claim.status!=='pending')throw Error('Booster reward already reviewed.');
@@ -445,23 +474,23 @@ async function handleButton(x){
    if(!isBooster(claim.owner)||!reward||boosterDays(d,claim.owner)<reward.days||r.owner!==claim.owner||!approved(r)||d.blacklist[r.guildId])throw Error('This member or listing no longer qualifies. Reject the claim or wait until eligible.');
    await feature(x.guild,r,claim.days);claim.status='approved';
   }else claim.status='rejected';
-  claim.reviewed=now();claim.reviewer=x.user.id;
+  claim.reviewed=now();claim.reviewer=x.user.id;track(x,'advertising.featureReview');
   if(claim.reward==='monthly'&&d.monthly[claim.key]?.claim===claim.id)d.monthly[claim.key].status=claim.status;
   store.save();await log(x.guild,'Booster reward '+claim.status,'<@'+claim.owner+'> • '+claim.reward+' • '+claim.days+' days');
  }else if(action==='featureok'||action==='featureno'){
   const r=record(id),key=Object.keys(d.monthly).find(k=>k.startsWith('feature:')&&d.monthly[k]?.server===id&&d.monthly[k]?.status==='pending'&&d.monthly[k]?.source!=='booster');
   if(!key)throw Error('Featured request already reviewed.');
-  if(action==='featureok'){if(!isPremium(r.owner))throw Error('Premium expired.');await feature(x.guild,r,7);d.monthly[key].status='approved';}else d.monthly[key].status='rejected';store.save();
+  if(action==='featureok'){if(!isPremium(r.owner))throw Error('Premium expired.');await feature(x.guild,r,7);d.monthly[key].status='approved';}else d.monthly[key].status='rejected';track(x,'advertising.featureReview');
  }else if(['approve','reject','verifyok','verifyno'].includes(action)){
   const r=record(id);
   if(action==='approve'||action==='reject'){
    if(r.status!=='pending')throw Error('Registration already reviewed.');if(action==='approve'){if(d.blacklist[r.guildId])throw Error('Server blacklisted.');const info=await fetchInvite(r.invite);if(info.guildId!==r.guildId)throw Error('Invite guild changed.');Object.assign(r,info);r.status='approved';}else r.status='rejected';
   }else{if(!approved(r))throw Error('Registration inactive.');if(action==='verifyok')r.verified=true;}
-  store.save();await reconcile(x.guild,r.owner);await log(x.guild,'Registration decision',r.name+' • '+action+' • '+x.user.id);
+  track(x,'advertising.'+action);await reconcile(x.guild,r.owner);await log(x.guild,'Registration decision',r.name+' • '+action+' • '+x.user.id);
   const m=await member(x.guild,r.owner);await m?.send('Star Finder: '+r.name+' • '+action+(approved(r)?' • '+rank(r)?.name+' rank. Use /bump.':'')).catch(()=>{});
  }else if(action==='partnerok'||action==='partnerno'){
   const p=d.partnerships[id],problem=partnershipReviewProblem(p,d.tickets[p?.ticketId],x.channelId,action==='partnerok');if(problem)throw Error(problem);
-  if(action==='partnerok'){if(d.blacklist[p.guildId])throw Error('Server blacklisted.');const info=await fetchInvite(p.invite);if(info.guildId!==p.guildId)throw Error('Invite guild changed.');Object.assign(p,info);const m=await publishPartner(x.guild,p);p.message=m.id;p.status='approved';}else p.status='rejected';store.save();
+  if(action==='partnerok'){if(d.blacklist[p.guildId])throw Error('Server blacklisted.');const info=await fetchInvite(p.invite);if(info.guildId!==p.guildId)throw Error('Invite guild changed.');Object.assign(p,info);const m=await publishPartner(x.guild,p);p.message=m.id;p.status='approved';}else p.status='rejected';track(x,'partnership.'+action);await reconcile(x.guild,p.owner).catch(error);
   if(p.ticketChannel){
    await x.channel.send({embeds:[embed(action==='partnerok'?'Partnership approved':'Partnership rejected',action==='partnerok'?'Your partnership ad has been published in <#'+d.config.channels.partners+'> with the agreed ping. You can close this ticket when ready.':'Staff have rejected this request. Discuss the decision here if needed, or close the ticket.') ]}).catch(error);
    await x.message.edit({components:[row(btn('claim:'+p.ticketId,'Claim',ButtonStyle.Secondary),btn('close:'+p.ticketId,'Close ticket',ButtonStyle.Danger))]}).catch(error);
@@ -469,7 +498,7 @@ async function handleButton(x){
   }
  }else if(action==='reviewok'||action==='reviewno'){
   const v=d.reviews[id];if(!v||v.status!=='pending')throw Error('Review already moderated.');
-  if(action==='reviewok'){const r=record(v.server);if(!approved(r))throw Error('Server is not active.');const m=await send(x.guild,'reviews',{embeds:[embed('Review • '+r.name,'★'.repeat(v.stars)+'\n'+v.text+'\nFrom <@'+v.user+'> • Review ID '+v.id)]});v.message=m.id;v.status='approved';}else v.status='rejected';store.save();
+  if(action==='reviewok'){const r=record(v.server);if(!approved(r))throw Error('Server is not active.');const m=await send(x.guild,'reviews',{embeds:[embed('Review • '+r.name,'★'.repeat(v.stars)+'\n'+v.text+'\nFrom <@'+v.user+'> • Review ID '+v.id)]});v.message=m.id;v.status='approved';}else v.status='rejected';track(x,'advertising.review');
  }else throw Error('Unknown action.');
  await x.message.edit({components:[]}).catch(error);return reply(x,'Decision saved.');
 }
@@ -491,9 +520,10 @@ async function joined(m){
   if(inviter)await syncRewards(m.guild,inviter);
   await log(m.guild,'Invite tracked','<@'+m.id+'> • '+(inviter?'<@'+inviter+'>':'Unknown invite')+' • '+d.invites[m.id].reason);
  }
- await reconcile(m.guild,m.id);await syncRewards(m.guild,m.id);if(boosterReady())await syncBoosterMember(m,true);
+ if(d.activity[m.id]){d.activity[m.id].active=true;store.save();}await reconcile(m.guild,m.id);await syncRewards(m.guild,m.id);if(boosterReady())await syncBoosterMember(m,true);
 }
 async function left(m){
+ if(d.activity[m.id]){d.activity[m.id].active=false;store.save();}
  if(updateBooster(d,m.id,null).changed){store.save();await log(m.guild,'Boost ended','<@'+m.id+'> left Star Finder.');}
  const r=d.invites[m.id];if(r&&r.active){r.active=false;r.left=now();store.save();if(r.inviter)await syncRewards(m.guild,r.inviter);}
  for(const p of Object.values(d.partnerships).filter(v=>v.owner===m.id&&v.status==='approved')){p.status='ended';store.save();await removePublic(m.guild,'partners',p.message);await log(m.guild,'Partnership ended','Representative left Star Finder • '+p.id);}
@@ -504,7 +534,7 @@ async function manualPost(m,edited=false){
  const t=d.config.tiers.find(t=>t.channelId===m.channelId),premium=m.channelId===d.config.channels.premiumads,boosterChannel=['boosterads','boosterpartners'].find(k=>d.config.channels[k]===m.channelId);
  const ticket=Object.values(d.tickets).find(v=>v.channel===m.channelId&&v.status==='open');
  if(ticket){ticket.last=now();ticket.reminded=false;store.save();}
- if(!t&&!premium&&!boosterChannel)return;
+ if(!t&&!premium&&!boosterChannel){if(!edited&&!ticket)await earnXp(m);return;}
  if(boosterReady()){try{await refreshBooster(m.guild,m.author.id);}catch(e){error(e);await m.delete().catch(error);await m.author.send('Could not verify promotion eligibility. Try again shortly.').catch(()=>{});return;}}
  // Only allow registered server promotions containing their own registered invite.
  const candidates=owned(d,m.author.id).filter(r=>!d.blacklist[r.guildId]&&(premium?isPremium(r.owner):boosterChannel?(isBooster(r.owner)&&(boosterChannel!=='boosterpartners'||hasBoosterPartnership(r))):rank(r)?.name===t.name));
@@ -541,7 +571,7 @@ async function hourly(g){
   try{const info=await fetchInvite(p.invite);if(info.guildId!==p.guildId)throw Error('different server');Object.assign(p,info);p.invalid=0;store.save();}
   catch(e){if(/invalid or expired|different server/.test(e.message)){p.invalid=(p.invalid||0)+1;if(p.invalid>=3){p.status='ended';await removePublic(g,'partners',p.message);await log(g,'Partnership expired',p.guildName+' • '+p.id);}store.save();}else error(e);}
  }
- for(const u of new Set([...Object.values(d.servers).map(r=>r.owner),...Object.keys(d.premium)])){try{await reconcile(g,u);}catch(e){error(e);}}
+ for(const u of new Set([...Object.values(d.servers).map(r=>r.owner),...Object.keys(d.premium),...Object.values(d.partnerships).map(p=>p.owner),...Object.keys(d.activity)])){try{await reconcile(g,u);}catch(e){error(e);}}
  for(const r of Object.values(d.servers))await cleanAds(g,r).catch(error);
  // Reconcile known invitees after downtime so old departed members stop counting.
  const inviteUsers=new Set();for(const r of Object.values(d.invites)){if(r.inviter)inviteUsers.add(r.inviter);try{const m=await member(g,r.member);if(r.active!==!!m){r.active=!!m;store.save();}}catch(e){error(e);}}
@@ -553,13 +583,13 @@ async function tick(g){
  for(const [id,a] of Object.entries(d.scheduled)){
   if(!a.done&&a.time<=t){try{await publishAd(g,record(a.server),{scheduled:true});a.done=true;a.result='posted';}catch(e){if(/cooldown/i.test(e.message)&&t-a.time<DAY)continue;a.done=true;a.result=e.message;await log(g,'Scheduled ad failed',a.server+' • '+e.message);}store.save();}
  }
- for(const f of Object.values(d.features)){if(!f.done&&f.expires<=t){await removePublic(g,'featured',f.message);f.done=true;store.save();}}
+ for(const f of Object.values(d.features)){if(!f.done&&f.expires<=t){await removePublic(g,'featured',f.message);f.done=true;store.save();const r=d.servers[f.server];if(r)await reconcile(g,r.owner).catch(error);}}
  for(const a of Object.values(d.giveaways)){if(a.status==='open'&&a.time<=t)await finishGiveaway(g,a).catch(error);}
  for(const l of Object.values(d.launches)){if(!l.done&&l.time<=t){
   const r=d.servers[l.server];l.done=true;store.save();
   if(approved(r)){
    const channel=await ch(g,'launches');const m=await channel?.messages.fetch(l.message).catch(()=>null);if(m)await m.edit({embeds:[embed('Recently launched • '+r.name,'Now open! '+r.invite)],components:[row(btn('join:'+r.id,'Join SMP'))]});
-   await send(g,'launches',{embeds:[embed('SMP launch • '+r.name,'The server has launched! '+r.invite)]}).catch(error);
+   await sendNotified(g,'launches','pingLaunches',{embeds:[embed('SMP launch • '+r.name,'The server has launched! '+r.invite)]}).catch(error);
    for(const u of l.interested){const m=await member(g,u).catch(()=>null);await m?.send('Star Finder launch reminder: '+r.name+' has launched! '+r.invite).catch(()=>{});}
   }
  }}
@@ -577,7 +607,7 @@ async function tick(g){
    if(old)await old.edit(payload);else d.panels.inviteRanking=(await inviteChannel.send(payload)).id;
   }
   await panel(g,store,'votes',{embeds:[embed('Monthly SMP leaderboard • '+month,voteBoard(month))]});
-  d.monthly.lastBoards=t;store.save();
+  if(d.config.staffInstalledAt)await panel(g,store,'activityboard',{embeds:[embed('Activity leaderboard',activityBoard()+'\n\nUse /rank to view your level.')]});d.monthly.lastBoards=t;store.save();
  }
  if(d.config.weeklyFeature&&(!d.monthly.lastWeek||t-d.monthly.lastWeek>=7*DAY)){
   const active=Object.values(d.servers).filter(approved);if(active.length){const r=active[randomInt(active.length)];await feature(g,r,7).catch(error);}d.monthly.lastWeek=t;store.save();
@@ -588,7 +618,7 @@ async function tick(g){
 client.once('ready',async()=>{
  try{
   const g=getGuild();if(!g)throw Error('Bot is not in the configured GUILD_ID.');
-  await g.commands.set(commands);console.log('Star Finder v1.1.0 online in '+g.name+'; '+commands.length+' guild commands registered.');
+  await g.commands.set(commands);console.log('Star Finder v1.2.0 online in '+g.name+'; '+commands.length+' guild commands registered.');
   if(d.config.setupAt)await refreshSnapshot(g).catch(error);
   await serial(async()=>{await syncBoosterRoster(g).catch(error);await tick(g);}).catch(error);
   setInterval(()=>serial(()=>tick(g)).catch(error),60000).unref();
@@ -596,11 +626,11 @@ client.once('ready',async()=>{
  }catch(e){error(e);process.exitCode=1;client.destroy();}
 });
 client.on('interactionCreate',async x=>{
- if(x.guildId!==GUILD||(!x.isChatInputCommand()&&!x.isButton()&&!x.isModalSubmit()))return;
+ if(x.guildId!==GUILD||(!x.isChatInputCommand()&&!x.isButton()&&!x.isModalSubmit()&&!x.isStringSelectMenu()))return;
  const opensModal=x.isChatInputCommand()&&pendingModal.has(x.commandName)||x.isButton()&&['panel:register','panel:partner'].includes(x.customId)||x.isButton()&&['reportclose:','partnerterms:'].some(prefix=>x.customId.startsWith(prefix));
  try{
   if(!opensModal)await x.deferReply({ephemeral:true});
-  const fn=()=>x.isChatInputCommand()?handleCommand(x):x.isButton()?handleButton(x):handleModal(x);
+  const fn=()=>x.isChatInputCommand()?handleCommand(x):x.isButton()?handleButton(x):x.isStringSelectMenu()?(needRoles(),selfRoles(x,d,helpers)):handleModal(x);
   if(opensModal)await fn();else await serial(fn);
  }catch(e){error(e);try{await reply(x,cut(e?.message||'Something went wrong. Check bot logs.',1800));}catch(err){error(err);}}
 });
@@ -609,7 +639,8 @@ client.on('guildMemberUpdate',(oldMember,newMember)=>{
  if(newMember.guild.id!==GUILD||!boosterReady())return;
  const changedBoost=oldMember.premiumSinceTimestamp!==newMember.premiumSinceTimestamp;
  const changedRole=boosterRoleKeys.some(k=>{const id=d.config.roles[k];return id&&oldMember.roles.cache.has(id)!==newMember.roles.cache.has(id);});
- if(changedBoost||changedRole)serial(()=>syncBoosterMember(newMember,changedBoost)).catch(error);
+ const changedRecognition=[...ACTIVITY_ROLES,...SPECIAL_ROLES.filter(r=>r.automatic)].some(r=>{const id=roleId(d,r.key);return id&&oldMember.roles.cache.has(id)!==newMember.roles.cache.has(id);});
+ if(changedBoost||changedRole)serial(()=>syncBoosterMember(newMember,changedBoost)).catch(error);else if(changedRecognition)serial(()=>reconcile(newMember.guild,newMember.id,newMember)).catch(error);
 });
 client.on('guildMemberRemove',m=>{if(m.guild.id===GUILD)serial(()=>left(m)).catch(error);});
 client.on('inviteCreate',i=>{if(i.guild?.id===GUILD&&d.config.setupAt)serial(()=>refreshSnapshot(i.guild)).catch(error);});

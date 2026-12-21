@@ -26,15 +26,15 @@ export const now=()=>Date.now();
 export const uid=()=>randomUUID().replaceAll('-','').slice(0,12);
 export const slug=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 export function defaults(){
- return {schema:2,config:{tiers:structuredClone(tiers),rewards:structuredClone(rewards),channels:{},roles:{},
+ return {schema:3,config:{tiers:structuredClone(tiers),rewards:structuredClone(rewards),channels:{},roles:{},catalogRoles:{},xpEnabled:true,xpAmount:15,xpCooldown:60,xpChannels:[],xpExcludedChannels:[],
   minAgeDays:7,reviewRequired:true,allowMultiple:false,premiumCooldown:0.5,boosterCooldown:0.5,partnerCooldown:86400,ticketIdleHours:72,weeklyFeature:false,adLifetimeDays:14,partnerPingRules:structuredClone(defaultPartnerPings),partnerTerms:[{max:600,terms:'Negotiate with staff'},{max:2000,terms:'Negotiate with staff'},{max:null,terms:'Negotiate with staff'}]},
-  servers:{},invites:{},bonus:{},inviteSnapshot:{},votes:{},reviews:{},tickets:{},partnerships:{},launches:{},jobs:{},features:{},scheduled:{},giveaways:{},reports:{},blacklist:{},lastAds:{},premium:{},boosters:{},boosterClaims:{},panels:{},profiles:{},monthly:{},version:2};
+  servers:{},invites:{},bonus:{},inviteSnapshot:{},votes:{},reviews:{},tickets:{},partnerships:{},launches:{},jobs:{},features:{},scheduled:{},giveaways:{},reports:{},blacklist:{},lastAds:{},premium:{},boosters:{},boosterClaims:{},panels:{},profiles:{},monthly:{},activity:{},staffStats:{},modCases:{},caseSequence:0,version:3};
 }
 export class Store {
  constructor(dir,guild){
   fs.mkdirSync(dir,{recursive:true}); this.file=path.join(dir,guild+'.json');
   const d=defaults();
-  if(fs.existsSync(this.file)){const saved=JSON.parse(fs.readFileSync(this.file,'utf8'));if(saved.schema>2)throw Error('Database belongs to a newer Star Finder version.');this.data={...d,...saved,schema:2,version:2,config:{...d.config,...saved.config}};}
+  if(fs.existsSync(this.file)){const saved=JSON.parse(fs.readFileSync(this.file,'utf8'));if(saved.schema>3)throw Error('Database belongs to a newer Star Finder version.');this.data={...d,...saved,schema:3,version:3,config:{...d.config,...saved.config}};}
   else this.data=d;
  }
  save(){const temp=this.file+'.tmp';fs.writeFileSync(temp,JSON.stringify(this.data,null,2));fs.renameSync(temp,this.file);}
@@ -109,16 +109,16 @@ export function setPartnerPingRule(rules,maximum,mode){
 export function partnershipReviewProblem(p,ticket,channelId,approving=false){
  if(!p||p.status!=='pending')return 'Partnership already reviewed or not found.';
  if(p.ticketChannel&&(p.ticketChannel!==channelId||ticket?.status!=='open'||ticket.partner!==p.id))return 'Review this partnership inside its open ticket.';
- if(approving&&p.ticketChannel&&(!p.termsDecided||!['none','here','everyone'].includes(p.ourPing)))return 'Review ownership proof and decide the ping terms first.';
+ if(approving&&p.ticketChannel&&(!p.termsDecided||!['none','here','everyone','role'].includes(p.ourPing)))return 'Review ownership proof and decide the ping terms first.';
  return null;
 }
 export function agreePartnershipTerms(p,{ourPing,partnerPing,conditions,proof,staff},time=now()){
  const mode=ourPing.trim().toLowerCase().replace(/^@/,'');
- if(!['none','here','everyone'].includes(mode))throw Error('Star Finder ping must be none, here, or everyone.');
+ if(!['none','here','everyone','role'].includes(mode))throw Error('Star Finder ping must be none, here, everyone, or role.');
  if(proof.trim().toLowerCase()!=='yes')throw Error('Review the ownership evidence in this ticket before entering YES.');
  if(!partnerPing.trim())throw Error('Enter the agreed partner ping, or none.');
  const other=cut(partnerPing.trim(),100),extra=cut(conditions?.trim(),500);
- Object.assign(p,{ourPing:mode,partnerPing:other,conditions:extra,terms:'Star Finder: '+(mode==='none'?'No ping':'@'+mode)+' | Partner: '+other+(extra?' | '+extra:''),termsDecided:true,termsBy:staff,termsAt:time});
+ Object.assign(p,{ourPing:mode,partnerPing:other,conditions:extra,terms:'Star Finder: '+(mode==='none'?'No ping':mode==='role'?'Partnership Pings role':'@'+mode)+' | Partner: '+other+(extra?' | '+extra:''),termsDecided:true,termsBy:staff,termsAt:time});
  return p;
 }
 export function adWait(d,user,tier,premium=false,time=now()){

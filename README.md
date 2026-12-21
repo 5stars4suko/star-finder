@@ -1,12 +1,12 @@
 # Star Finder — Discord bot
 
-**Version 1.1.0 · by 5stars4suko**
+**Version 1.2.0 · by 5stars4suko**
 
 Star Finder is a single-community Discord bot for SMP discovery, ranked advertising, invites, launch notifications, partnerships, staff recruitment, tickets, premium, server booster rewards and giveaways. It uses Discord.js 14 and a persistent JSON datastore. It does not require a web server or a public domain.
 
-## Upgrading from v1.0.0?
+## Upgrading an existing bot?
 
-Open **UPGRADE-1.1.0.md** first. Keep your existing application, GitHub repo, Railway service, variables and data volume. Re-run /setup after v1.1.0 starts.
+Open **UPGRADE-1.2.0.md** first. Keep your existing application, GitHub repo, Railway service, variables and data volume. Re-run /setup after v1.1.0 starts.
 
 ## 1. Create your Discord application (one time)
 
@@ -128,7 +128,7 @@ Roles are cumulative and automatically removed if a user's active valid invite c
 - Scheduled ads honor cooldowns and active Premium. If blocked by cooldown, the bot retries for up to a day. Other failures are logged.
 - Invite, ticket, registration, vote and analytics records are private data in the volume. Limit access and establish your retention policy; the file is not encrypted by this app.
 - /setup creates platform infrastructure, but Discord requires the initial bot application, token, invite, role hierarchy and privileged intents to be set by you; the bot cannot do those from inside Discord.
-- This release's 18 offline tests cover rank, invite, persistence, cooldown, filtering, voting, command schema, v1.0 migration, booster status, milestone rewards and duplicate claim protection, partnership ping brackets and ticket approval safeguards. Live Discord permissions, interactions, and Railway deployment need a test-guild smoke test. The pinned dependency could not be fully installed in the build environment because registry access was blocked.
+- This release's 27 offline tests cover rank, invite, persistence, cooldown, filtering, voting, command schema, v1.0 migration, booster status, milestone rewards and duplicate claim protection, partnership ping brackets and ticket approval safeguards. Live Discord permissions, interactions, and Railway deployment need a test-guild smoke test. The pinned dependency could not be fully installed in the build environment because registry access was blocked.
 
 ### Smoke test before opening Star Finder to members
 

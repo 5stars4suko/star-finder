@@ -7,7 +7,7 @@ const defs=(...keys)=>STAFF_ROLES.filter(r=>keys.includes(r.key));
 test('catalog keys and names are unique and select menus fit Discord limits',()=>{
  assert.equal(new Set(ROLE_CATALOG.map(r=>r.key)).size,ROLE_CATALOG.length);
  assert.equal(new Set(ROLE_CATALOG.map(r=>r.name)).size,ROLE_CATALOG.length);
- assert.equal(STAFF_ROLES.length,30);for(const list of Object.values(SELF_ROLES))assert.ok(list.length<=25);
+ assert.equal(STAFF_ROLES.length,31);for(const list of Object.values(SELF_ROLES))assert.ok(list.length<=25);
 });
 test('department staff have scoped permissions and legacy staff is support-only',()=>{
  const d=d0(),part=staffCaps(d,new Set(['id-partnershipstaff'])),ad=staffCaps(d,new Set(['id-advertisingstaff'])),trial=staffCaps(d,new Set(['id-trialpartnership']));

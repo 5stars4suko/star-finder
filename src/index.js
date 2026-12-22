@@ -1,4 +1,5 @@
-import { Client, GatewayIntentBits as G, Partials, PermissionFlagsBits as P, ChannelType, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle, ActionRowBuilder, AttachmentBuilder, OverwriteType } from 'discord.js';
+import {applicationCommand,applicationInteraction,installApplications} from './applications.js';
+import { Client, GatewayIntentBits as G, Partials, PermissionFlagsBits as P, ChannelType, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle, ActionRowBuilder, StringSelectMenuBuilder, AttachmentBuilder, OverwriteType } from 'discord.js';
 import {randomInt} from 'node:crypto';
 import path from 'node:path';
 import {commands} from './commands.js';
@@ -77,19 +78,62 @@ function field(id,label,style=TextInputStyle.Short,value='',max=100,required=tru
  if(value)input.setValue(cut(value,max));return new ActionRowBuilder().addComponents(input);
 }
 function modal(id,title,...fields){return new ModalBuilder().setCustomId(id).setTitle(title).addComponents(...fields);}
+const registrationDrafts=new Map();
+const registrationSteps=[
+ ['type','SMP types',['Vanilla','Semi-Vanilla','Lifesteal','Custom Plugin','Modded','Origins','Earth','Factions','Hardcore','Anarchy','Roleplay','Box SMP','Other'],true],
+ ['platform','Minecraft edition',['Java','Bedrock','Java & Bedrock']],
+ ['version','Minecraft version',['26.x','1.21.x','1.20.x','1.19.x','1.18.x','Older versions','Multiple versions']],
+ ['releaseStatus','Server status',['Upcoming','Released','In Development','Between Seasons']],
+ ['joinMethod','How players join',['Public','Application Required','Whitelist','Invite Only']],
+ ['region','Server region',['North America','Europe','Asia','South America','Oceania','Africa','Other']],
+ ['access','Account requirements',['Premium only','Cracked supported']]
+];
 function registration(r={}){
- return modal(r.id?'edit:'+r.id:'register','SMP registration',
- field('name','Server name',TextInputStyle.Short,r.name,80),
+ return modal(r.id?'guidededit:'+r.id:'guidedregister','Register your SMP',
  field('invite','Permanent Discord invite',TextInputStyle.Short,r.invite,150),
- field('description','Server description',TextInputStyle.Paragraph,r.description,1100),
- field('type','Game mode / type',TextInputStyle.Short,r.type,70),
- field('details','Version | Platform | Region | Access',TextInputStyle.Short,r.version?[r.version,r.platform,r.region,r.access].join(' | '):'',160));
+ field('description','Optional SMP description',TextInputStyle.Paragraph,r.description,1100,false));
+}
+function draftPayload(v){
+ const id=v.token, step=registrationSteps[v.step];
+ const summary=registrationSteps.map(([key,label])=>label+': '+(v.answers[key]||'Not selected')).join('\n');
+ const e=embed('SMP registration • '+v.info.guildName,'Members: '+v.info.members+' • '+v.info.invite+'\n\n'+summary+'\n\n'+(v.description||'No custom description.'));
+ if(v.info.guildIcon)e.setThumbnail(v.info.guildIcon);
+ const components=[];
+ if(step){const [key,label,options,multi]=step; e.setFooter({text:'Step '+(v.step+1)+' of '+registrationSteps.length+' • '+label});
+ const selected=(v.answers[key]||'').split(', ');
+ components.push(row(new StringSelectMenuBuilder().setCustomId('smpwiz:select:'+id+':'+v.step).setPlaceholder(label).setMinValues(1).setMaxValues(multi?options.length:1).addOptions(options.map(value=>({label:value,value,default:selected.includes(value)})))));}
+ const controls=[];if(v.step>0)controls.push(btn('smpwiz:back:'+id+':'+v.step,'Back',ButtonStyle.Secondary));
+ if(step)controls.push(btn('smpwiz:next:'+id+':'+v.step,'Next').setDisabled(!v.answers[step[0]]));else controls.push(btn('smpwiz:submit:'+id+':'+v.step,'Submit registration',ButtonStyle.Success));
+ controls.push(btn('smpwiz:cancel:'+id+':'+v.step,'Cancel',ButtonStyle.Danger));components.push(row(...controls));return {embeds:[e],components};
+}
+async function startDraft(x,old){
+ const info=await fetchInvite(x.fields.getTextInputValue('invite').trim());
+ const token=uid(),answers={};if(old)for(const [key,,options,multi] of registrationSteps){const values=String(old[key]||'').split(', ').filter(a=>options.includes(a));if(values.length)answers[key]=multi?values.join(', '):values[0];}
+ for(const [k,v] of registrationDrafts)if(v.expires<now()||v.owner===x.user.id)registrationDrafts.delete(k);
+ const v={token,owner:x.user.id,oldId:old?.id,info,description:x.fields.getTextInputValue('description').trim(),answers,step:0,expires:now()+30*60*1000};registrationDrafts.set(token,v);return reply(x,draftPayload(v));
+}
+async function wizard(x){
+ const [,action,id,step]=x.customId.split(':'),v=registrationDrafts.get(id);
+ if(!v||v.owner!==x.user.id||v.expires<now())throw Error('Registration expired. Start again with /advertise or /editad.');
+ if(Number(step)!==v.step)throw Error('Use the latest registration panel.');
+ if(action==='cancel'){registrationDrafts.delete(id);return x.update({content:'Registration cancelled.',embeds:[],components:[]});}
+ const current=registrationSteps[v.step];
+ if(action==='select'){if(!current||!x.isStringSelectMenu()||x.values.some(a=>!current[2].includes(a))||(!current[3]&&x.values.length!==1))throw Error('Invalid selection.');v.answers[current[0]]=x.values.join(', ');}
+ else if(action==='back'){v.step=Math.max(0,v.step-1);}
+ else if(action==='next'){if(!current||!v.answers[current[0]])throw Error('Choose an answer first.');v.step++;}
+ else if(action==='submit'){
+  if(current||registrationSteps.some(([key])=>!v.answers[key]))throw Error('Complete every question first.');
+  await x.deferUpdate();const old=v.oldId?own(x,v.oldId,false):null;
+  const info=await fetchInvite(v.info.invite);if(info.guildId!==v.info.guildId)throw Error('Invite server changed. Start again.');
+  await register(x,old,{...v.answers,info,name:info.guildName,description:v.description||'Discover '+info.guildName+' on Discord.'});registrationDrafts.delete(id);return;
+ }else throw Error('Unknown registration action.');
+ return x.update(draftPayload(v));
 }
 const partnerForm=()=>modal('partner','Partner with Star Finder',field('invite','Permanent Discord invite',TextInputStyle.Short,'',150),field('description','Partnership advertisement',TextInputStyle.Paragraph,'',1200));
-async function fetchInvite(value){const code=inviteCode(value);let inv;try{inv=await client.fetchInvite(code,{withCounts:true});}catch(e){if(e.code===10006||e.status===404)throw Error('That Discord invite is invalid or expired.');throw e;}if(!inv.guild?.id||!Number.isInteger(inv.memberCount))throw Error('Discord did not provide a server member count. Use a guild invite.');return {code,invite:'https://discord.gg/'+code,guildId:inv.guild.id,members:inv.memberCount,guildName:inv.guild.name};}
+async function fetchInvite(value){const code=inviteCode(value);let inv;try{inv=await client.fetchInvite(code,{withCounts:true});}catch(e){if(e.code===10006||e.status===404)throw Error('That Discord invite is invalid or expired.');throw e;}if(!inv.guild?.id||!Number.isInteger(inv.memberCount))throw Error('Discord did not provide a server member count. Use a guild invite.');return {code,invite:'https://discord.gg/'+code,guildId:inv.guild.id,members:inv.memberCount,guildName:inv.guild.name,guildIcon:inv.guild.iconURL?.()||null};}
 const serverEmbed=(r,title=r.name)=>embed(title, safeText(r.description,1800)).addFields(
  {name:'Server ID',value:r.id,inline:true},{name:'Rank / Members',value:(rank(r)?.name||'Unranked')+' • '+r.members.toLocaleString(),inline:true},
- {name:'Server details',value:[r.type,r.version,r.platform,r.region,r.access].filter(Boolean).join(' • ')||'Not specified'},
+ {name:'Server details',value:[r.type,r.version,r.platform,r.region,r.access,r.releaseStatus,r.joinMethod].filter(Boolean).join(' • ')||'Not specified'},
  {name:'Discord',value:r.invite},{name:'Status',value:r.status+(r.verified?' • ✓ Verified':'')});
 function adPayload(r){const e=serverEmbed(r,hasAdStyle(r.owner)&&r.style?.headline||r.name);if(hasAdStyle(r.owner)&&r.style?.color!==undefined)e.setColor(r.style.color);if(isBooster(r.owner))e.addFields({name:'Supporting Star Finder',value:'Star Booster',inline:true});return {embeds:[e],components:[row(btn('join:'+r.id,'Join SMP'),btn('vote:'+r.id,'Vote',ButtonStyle.Secondary))]};}
 async function member(g,user){return g.members.fetch(user).catch(e=>{if(e.code===10007)return null;throw e;});}
@@ -127,18 +171,18 @@ async function requestReview(g,r){
  await send(g,'approvals',{embeds:[serverEmbed(r,'SMP registration • '+r.name).addFields({name:'Applicant',value:'<@'+r.owner+'>'},{name:'Notice',value:'Check ownership and server content before approval. Member counts are Discord estimates.'})],
  components:[row(btn('approve:'+r.id,'Approve',ButtonStyle.Success),btn('reject:'+r.id,'Reject',ButtonStyle.Danger))]});
 }
-async function register(x,old=null){
- const f=n=>x.fields.getTextInputValue(n).trim(),info=await fetchInvite(f('invite'));
+async function register(x,old=null,guided=null){
+ const f=n=>x.fields.getTextInputValue(n).trim(),info=guided?.info||await fetchInvite(f('invite'));
  if(info.guildId===GUILD)throw Error('You cannot advertise Star Finder itself.');
  if(d.blacklist[info.guildId])throw Error('This Discord server is blacklisted.');
  if(Object.values(d.servers).some(r=>r.id!==old?.id&&r.guildId===info.guildId&&!['rejected','removed'].includes(r.status)))throw Error('This Discord server is already registered.');
  if(!old&&!d.config.allowMultiple&&owned(d,x.user.id,false).some(r=>!['rejected','removed'].includes(r.status)))throw Error('You already have a registration. Use /myserver.');
- const details=f('details').split('|').map(v=>v.trim());if(details.length!==4||details.some(v=>!v))throw Error('Enter four fields separated by |: Version | Platform | Region | Access.');
- const r={...old,...info,id:old?.id||uid(),owner:x.user.id,name:f('name'),description:f('description'),type:f('type'),version:details[0],platform:details[1],region:details[2],access:details[3],status:d.config.reviewRequired?'pending':'approved',created:old?.created||now(),updated:now(),verified:old?.guildId===info.guildId&&!!old?.verified,analytics:old?.analytics||{posts:0,clicks:0,views:0,lastPost:0,history:[]},override:old?.guildId===info.guildId?old?.override:null};
+ const details=guided?[guided.version,guided.platform,guided.region,guided.access]:f('details').split('|').map(v=>v.trim());if(details.length!==4||details.some(v=>!v))throw Error('Enter four fields separated by |: Version | Platform | Region | Access.');
+ const r={...old,...info,id:old?.id||uid(),owner:x.user.id,name:guided?.name||f('name'),description:guided?.description||f('description'),type:guided?.type||f('type'),releaseStatus:guided?.releaseStatus||old?.releaseStatus,joinMethod:guided?.joinMethod||old?.joinMethod,version:details[0],platform:details[1],region:details[2],access:details[3],status:d.config.reviewRequired?'pending':'approved',created:old?.created||now(),updated:now(),verified:old?.guildId===info.guildId&&!!old?.verified,analytics:old?.analytics||{posts:0,clicks:0,views:0,lastPost:0,history:[]},override:old?.guildId===info.guildId?old?.override:null};
  if(old?.status==='suspended')throw Error('Suspended registrations cannot be edited until staff restore them.');
  d.servers[r.id]=r;store.save();await reconcile(x.guild,r.owner);
  if(r.status==='pending')await requestReview(x.guild,r);
- await reply(x,'Registration **'+r.id+'** '+(r.status==='approved'?'approved. Use /bump to advertise.':'submitted for staff review.'));
+ await reply(x,{content:'Registration **'+r.id+'** '+(r.status==='approved'?'approved. Use /bump to advertise.':'submitted for staff review.'),embeds:[],components:[]});
 }
 function board(g){
  const users=new Set([...Object.values(d.invites).map(x=>x.inviter),...Object.keys(d.bonus)].filter(Boolean));
@@ -293,7 +337,7 @@ async function handleCommand(x){
  }
  if(name==='setup'){
   if(!admin(x))throw Error('Administrator permission required.');
-  await setup(x.guild,store,content=>reply(x,content));for(const u of new Set([...Object.values(d.partnerships).map(p=>p.owner),...Object.values(d.servers).map(r=>r.owner),...Object.keys(d.activity)]))await reconcile(x.guild,u).catch(error);await refreshSnapshot(x.guild);await reply(x,'Syncing existing server boosters...');const summary=await syncBoosterRoster(x.guild).catch(e=>{error(e);return null;});await reply(x,'✅ Star Finder setup complete. Roles, permissions, channels and panels are ready. Assign each staff member their specific department rank. Legacy Star Finder Staff is support-only. Use /staradmin to configure.'+(summary?' Booster sync: '+summary.active+' active, '+summary.failed+' role-sync warnings.':' Existing booster sync could not be completed; check SERVER MEMBERS INTENT, role hierarchy and logs. Hourly sync will retry.')+(d.config.staffHierarchyWarning?' Staff ordering needs review: '+d.config.staffHierarchyWarning:'')+(d.config.ticketMigrationWarnings?' Some existing ticket permissions need manual review: '+d.config.ticketMigrationWarnings:''));return;
+  await setup(x.guild,store,content=>reply(x,content));await installApplications(x.guild,store);for(const u of new Set([...Object.values(d.partnerships).map(p=>p.owner),...Object.values(d.servers).map(r=>r.owner),...Object.keys(d.activity)]))await reconcile(x.guild,u).catch(error);await refreshSnapshot(x.guild);await reply(x,'Syncing existing server boosters...');const summary=await syncBoosterRoster(x.guild).catch(e=>{error(e);return null;});await reply(x,'✅ Star Finder setup complete. Roles, permissions, channels and panels are ready. Assign each staff member their specific department rank. Legacy Star Finder Staff is support-only. Use /staradmin to configure.'+(summary?' Booster sync: '+summary.active+' active, '+summary.failed+' role-sync warnings.':' Existing booster sync could not be completed; check SERVER MEMBERS INTENT, role hierarchy and logs. Hourly sync will retry.')+(d.config.staffHierarchyWarning?' Staff ordering needs review: '+d.config.staffHierarchyWarning:'')+(d.config.ticketMigrationWarnings?' Some existing ticket permissions need manual review: '+d.config.ticketMigrationWarnings:''));return;
  }
  needSetup();
  switch(name){
@@ -417,6 +461,8 @@ async function moderate(x,o){
 }
 async function handleModal(x){
  needSetup();const [action,id]=x.customId.split(':'),f=n=>x.fields.getTextInputValue(n).trim();
+ if(action==='guidedregister')return startDraft(x);
+ if(action==='guidededit')return startDraft(x,own(x,id,false));
  if(action==='register')return register(x);
  if(action==='edit')return register(x,own(x,id,false));
  if(action==='partner'){
@@ -627,7 +673,7 @@ async function tick(g){
 client.once('ready',async()=>{
  try{
   const g=getGuild();if(!g)throw Error('Bot is not in the configured GUILD_ID.');
-  await g.commands.set(commands);console.log('Star Finder v1.3.0 online in '+g.name+'; '+commands.length+' guild commands registered.');
+  await g.commands.set([...commands,applicationCommand]);console.log('Star Finder v1.5.0 online in '+g.name+'; '+commands.length+' guild commands registered.');
   if(d.config.setupAt)await refreshSnapshot(g).catch(error);
   await serial(async()=>{await syncBoosterRoster(g).catch(error);await tick(g);}).catch(error);
   setInterval(()=>serial(()=>tick(g)).catch(error),60000).unref();
@@ -636,6 +682,8 @@ client.once('ready',async()=>{
 });
 client.on('interactionCreate',async x=>{
  if(x.guildId!==GUILD||(!x.isChatInputCommand()&&!x.isButton()&&!x.isModalSubmit()&&!x.isStringSelectMenu()))return;
+ if((x.isChatInputCommand()&&x.commandName==='applications')||x.customId?.startsWith('sfapp:')){try{if(x.isStringSelectMenu())await applicationInteraction(x,store);else await serial(()=>applicationInteraction(x,store));}catch(e){error(e);try{await reply(x,cut(e.message,1800));}catch(err){error(err);}}return;}
+ if(x.customId?.startsWith('smpwiz:')){try{await serial(()=>wizard(x));}catch(e){error(e);try{await reply(x,cut(e.message,1800));}catch(err){error(err);}}return;}
  const opensModal=x.isChatInputCommand()&&pendingModal.has(x.commandName)||x.isButton()&&['panel:register','panel:partner'].includes(x.customId)||x.isButton()&&['reportclose:','partnerterms:'].some(prefix=>x.customId.startsWith(prefix));
  try{
   if(!opensModal)await x.deferReply({ephemeral:true});

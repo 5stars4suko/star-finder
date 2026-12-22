@@ -34,6 +34,7 @@ export const STAFF_ROLES=[
  staff('trialadvertising','Trial Advertising Staff',A,645,['adView'],null,0,0xb5d0fa),
  staff('eventmanager','Event Manager',C,775,['events','manageStaff','support'],C,0,0xf1a6df),
  staff('eventstaff','Event Staff',C,690,['events'],null,0,0xf2b6e5),
+ staff('giveawaystaff','Giveaway Staff',C,680,['events'],null,0,0xf3c4ea),
  staff('giveawaymanager','Giveaway Manager',C,770,['events'],null,0,0xf3c4ea),
  staff('communitystaff','Community Staff',C,685,['support','events'],null,0,0xd3adef),
  staff('designer','Designer',C,630,[],null,0,0xe1a0ef),

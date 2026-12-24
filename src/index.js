@@ -143,7 +143,7 @@ async function reconcile(g,user,knownMember=null){
  const wanted=new Set(active.map(r=>rank(r)?.roleId).filter(Boolean));
  if(active.length&&d.config.roles.advertiser)wanted.add(d.config.roles.advertiser);
  if(active.some(r=>r.verified)&&d.config.roles.verified)wanted.add(d.config.roles.verified);
- if(isPremium(user)&&d.config.roles.premium)wanted.add(d.config.roles.premium);
+ if(d.config.roles.premium&&(isPremium(user)||(!Object.hasOwn(d.premium,user)&&m.roles.cache.has(d.config.roles.premium))))wanted.add(d.config.roles.premium);
  for(const id of desiredBoosterRoles(d,user))wanted.add(id);
  for(const id of derivedRecognition(d,user))wanted.add(id);
  const all=[...d.config.tiers.map(t=>t.roleId),d.config.roles.advertiser,d.config.roles.verified,d.config.roles.premium,...boosterRoleKeys.map(k=>d.config.roles[k]),...ACTIVITY_ROLES.map(r=>roleId(d,r.key)),...SPECIAL_ROLES.filter(r=>r.automatic).map(r=>roleId(d,r.key))].filter(Boolean);
@@ -375,7 +375,7 @@ async function handleCommand(x){
    const m=await send(x.guild,'launches',{embeds:[embed('Launching soon • '+r.name,'Launches <t:'+Math.floor(time/1000)+':F> ('+timestamp(time)+')\n'+r.invite)],components:[row(btn('launch:'+l.id,'Remind me'),btn('join:'+id,'Join SMP',ButtonStyle.Secondary))]});l.message=m.id;store.save();return reply(x,'Launch registered.');
   }
   case 'feature':{requireStaff(x,'feature');const days=o.i('days');if(days<1||days>30)throw Error('Choose 1–30 days.');await feature(x.guild,record(id),days);track(x,'advertising.feature');return reply(x,'SMP featured.');}
-  case 'premium':{requireStaff(x,'premium');const days=o.i('days'),user=o.u('user').id;if(days<0||days>3650)throw Error('Days must be 0–3650.');if(!days)delete d.premium[user];else d.premium[user]=now()+days*DAY;store.save();await reconcile(x.guild,user);return reply(x,days?'Premium active until '+timestamp(d.premium[user])+'.':'Premium removed.');}
+  case 'premium':{requireStaff(x,'premium');const days=o.i('days'),user=o.u('user').id;if(days<0||days>3650)throw Error('Days must be 0–3650.');if(!days)d.premium[user]=0;else d.premium[user]=now()+days*DAY;store.save();await reconcile(x.guild,user);return reply(x,days?'Premium active until '+timestamp(d.premium[user])+'.':'Premium removed.');}
   case 'adstyle':{const r=own(x,id);if(boosterReady())await refreshBooster(x.guild,x.user.id);if(!hasAdStyle(x.user.id))throw Error('Custom ad styling requires an active boost or Premium.');const color=o.s('color').replace(/^#/,'');if(!/^[\da-f]{6}$/i.test(color))throw Error('Enter six hexadecimal digits, like A080FF.');r.style={color:parseInt(color,16),headline:cut(o.s('headline'),120)};store.save();return reply(x,'Custom ad styling saved.');}
   case 'requestfeature':{const r=own(x,id);if(!isPremium(x.user.id))throw Error('Premium is required.');const month=new Date().toISOString().slice(0,7),key='feature:'+x.user.id+':'+month;if(d.monthly[key])throw Error('Monthly featured placement already requested.');d.monthly[key]={server:id,status:'pending',source:'premium'};store.save();await send(x.guild,'approvals',{embeds:[serverEmbed(r,'Premium featured request')],components:[row(btn('featureok:'+id,'Approve',ButtonStyle.Success),btn('featureno:'+id,'Reject',ButtonStyle.Danger))]});return reply(x,'Monthly featured request sent to staff.');}
   case 'schedulead':{const r=own(x,id);if(!isPremium(x.user.id))throw Error('Scheduling requires Premium.');const time=parseDate(o.s('date'));if(time>d.premium[x.user.id])throw Error('Your premium expires before this date.');if(Object.values(d.scheduled).some(a=>a.server===id&&!a.done))throw Error('A scheduled advertisement already exists.');d.scheduled[uid()]={server:r.id,time,done:false};store.save();return reply(x,'Advertisement scheduled '+timestamp(time)+'.');}
@@ -632,9 +632,41 @@ async function hourly(g){
  const inviteUsers=new Set();for(const r of Object.values(d.invites)){if(r.inviter)inviteUsers.add(r.inviter);try{const m=await member(g,r.member);if(r.active!==!!m){r.active=!!m;store.save();}}catch(e){error(e);}}
  for(const u of new Set([...inviteUsers,...Object.keys(d.bonus)]))await syncRewards(g,u).catch(error);
 }
+async function premiumAccess(g,user){
+ const m=await g.members.fetch({user,force:true}).catch(e=>{if(e.code===10007)return null;throw e;});
+ return !!(m&&d.config.roles.premium&&m.roles.cache.has(d.config.roles.premium));
+}
+async function premiumInteraction(x){
+ if(x.channelId!==d.config.channels.premiumad||!await premiumAccess(x.guild,x.user.id))throw Error('The Premium role is required.');
+ const user=x.user.id,action=x.customId.split(':')[1],old=d.premiumAuto[user];
+ if(action==='register')return x.showModal(modal('premiumauto:save','Register Premium SMP',field('invite','Permanent Discord invite',TextInputStyle.Short,old?.invite,150),field('description','SMP advertisement',TextInputStyle.Paragraph,old?.description,1800),field('details','Minecraft version, type and edition',TextInputStyle.Short,old?.details,100,false)));
+ if(action==='stop'){delete d.premiumAuto[user];store.save();return reply(x,'Automatic advertising stopped.');}
+ if(action==='status')return reply(x,old?'Registered: '+old.guildName+' • '+old.invite+' • Next attempt '+timestamp(old.next):'No automatic advertisement registered.');
+ if(action!=='save'||!x.isModalSubmit())throw Error('Unknown action.');
+ const info=await fetchInvite(x.fields.getTextInputValue('invite'));
+ if(info.guildId===GUILD||d.blacklist[info.guildId])throw Error('This server cannot be advertised.');
+ if(Object.values(d.premiumAuto).some(a=>a.owner!==user&&a.guildId===info.guildId))throw Error('This SMP already has a Premium advertisement.');
+ if(Object.values(d.servers).some(r=>r.guildId===info.guildId&&(r.owner!==user||['suspended','rejected','removed'].includes(r.status))))throw Error('This SMP is restricted or registered to another owner.');
+ d.premiumAuto[user]={...info,owner:user,description:x.fields.getTextInputValue('description').trim(),details:x.fields.getTextInputValue('details').trim(),next:Math.max(now(),old?.next||0)};store.save();
+ return reply(x,'Premium advertisement saved. First eligible post '+timestamp(d.premiumAuto[user].next)+'.');
+}
+async function premiumTick(g){
+ for(const [user,a] of Object.entries(d.premiumAuto)){
+  if(a.next>now())continue;
+  try{
+   if(!await premiumAccess(g,user)){delete d.premiumAuto[user];store.save();continue;}
+   if(d.blacklist[a.guildId]||Object.values(d.servers).some(r=>r.guildId===a.guildId&&(r.owner!==user||['suspended','rejected','removed'].includes(r.status)))){delete d.premiumAuto[user];store.save();continue;}
+   const info=await fetchInvite(a.invite);if(info.guildId!==a.guildId)throw Error('Invite resolves to a different server.');
+   const e=embed('💎 Premium SMP • '+cut(info.guildName,200),a.description||'Discover this SMP.').addFields({name:'Discord',value:info.invite},{name:'Members',value:String(info.members),inline:true});if(a.details)e.addFields({name:'Minecraft details',value:a.details});if(info.guildIcon)e.setThumbnail(info.guildIcon);
+   await send(g,'premiumads',{embeds:[e],allowedMentions:{parse:[],users:[],roles:[],repliedUser:false}});
+   a.next=now()+HOUR;store.save();
+  }catch(e){a.next=now()+HOUR;store.save();error(e);}
+ }
+}
 async function tick(g){
  if(!d.config.setupAt)return;const t=now();
- for(const [user,end] of Object.entries(d.premium)){if(end<=t){delete d.premium[user];store.save();await reconcile(g,user).catch(error);}}
+ for(const [user,end] of Object.entries(d.premium)){if(end>0&&end<=t){d.premium[user]=0;store.save();await reconcile(g,user).catch(error);}}
+ await premiumTick(g);
  for(const [id,a] of Object.entries(d.scheduled)){
   if(!a.done&&a.time<=t){try{await publishAd(g,record(a.server),{scheduled:true});a.done=true;a.result='posted';}catch(e){if(/cooldown/i.test(e.message)&&t-a.time<DAY)continue;a.done=true;a.result=e.message;await log(g,'Scheduled ad failed',a.server+' • '+e.message);}store.save();}
  }
@@ -673,7 +705,7 @@ async function tick(g){
 client.once('ready',async()=>{
  try{
   const g=getGuild();if(!g)throw Error('Bot is not in the configured GUILD_ID.');
-  await g.commands.set([...commands,applicationCommand]);console.log('Star Finder v1.5.0 online in '+g.name+'; '+commands.length+' guild commands registered.');
+  await g.commands.set([...commands,applicationCommand]);console.log('Star Finder v1.6.0 online in '+g.name+'; '+commands.length+' guild commands registered.');
   if(d.config.setupAt)await refreshSnapshot(g).catch(error);
   await serial(async()=>{await syncBoosterRoster(g).catch(error);await tick(g);}).catch(error);
   setInterval(()=>serial(()=>tick(g)).catch(error),60000).unref();
@@ -683,6 +715,7 @@ client.once('ready',async()=>{
 client.on('interactionCreate',async x=>{
  if(x.guildId!==GUILD||(!x.isChatInputCommand()&&!x.isButton()&&!x.isModalSubmit()&&!x.isStringSelectMenu()))return;
  if((x.isChatInputCommand()&&x.commandName==='applications')||x.customId?.startsWith('sfapp:')){try{if(x.isStringSelectMenu())await applicationInteraction(x,store);else await serial(()=>applicationInteraction(x,store));}catch(e){error(e);try{await reply(x,cut(e.message,1800));}catch(err){error(err);}}return;}
+ if(x.customId?.startsWith('premiumauto:')){try{if(x.isButton()&&x.customId==='premiumauto:register')await premiumInteraction(x);else{await x.deferReply({ephemeral:true});await serial(()=>premiumInteraction(x));}}catch(e){error(e);await reply(x,cut(e.message,1800)).catch(error);}return;}
  if(x.customId?.startsWith('smpwiz:')){try{await serial(()=>wizard(x));}catch(e){error(e);try{await reply(x,cut(e.message,1800));}catch(err){error(err);}}return;}
  const opensModal=x.isChatInputCommand()&&pendingModal.has(x.commandName)||x.isButton()&&['panel:register','panel:partner'].includes(x.customId)||x.isButton()&&['reportclose:','partnerterms:'].some(prefix=>x.customId.startsWith(prefix));
  try{

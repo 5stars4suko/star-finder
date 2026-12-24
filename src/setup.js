@@ -1,7 +1,7 @@
 import {ChannelType, PermissionFlagsBits as P, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, OverwriteType, StringSelectMenuBuilder} from 'discord.js';
 import {slug} from './core.js';
 import {themes,categoryName,channelName,categoryAliases,channelAliases} from './theme.js';
-import {ROLE_CATALOG,STAFF_ROLES,SELF_ROLES,roleId,roleScopeIds,ticketScope} from './roles.js';
+import {ROLE_CATALOG,SELF_ROLES,roleScopeIds,ticketScope} from './roles.js';
 export const PURPLE=0x9b72ff;
 export const embed=(title,description)=>new EmbedBuilder().setColor(PURPLE).setTitle(title).setDescription(description).setFooter({text:'Star Finder • by 5stars4suko'});
 export const row=(...buttons)=>new ActionRowBuilder().addComponents(...buttons);
@@ -11,14 +11,14 @@ const groups=[
  ['START HERE',[['welcome','welcome','read'],['rules','rules','read'],['announcements','announcements','notification'],['rolepanel','choose-your-roles','read'],['register','register-your-smp','read'],['support','support','read']]],
  ['COMMUNITY',[['general','general','write'],['search','find-an-smp','read'],['featured','featured-servers','notification'],['launches','upcoming-smps','notification'],['votes','smp-leaderboard','read'],['reviews','server-reviews','read'],['activityboard','activity-leaderboard','read']]],
  ['PARTNERS & RECRUITMENT',[['partnerrequests','partnership-requests','read'],['partners','partnerships','partnerfeed'],['recruitment','staff-recruitment','read'],['profiles','staff-profiles','read']]],
- ['REWARDS & PREMIUM',[['giveaways','giveaways','notification'],['inviteboard','invite-leaderboard','read'],['premium','premium-info','read'],['premiumads','premium-advertising','premium']]],
+ ['REWARDS & PREMIUM',[['giveaways','giveaways','notification'],['inviteboard','invite-leaderboard','read'],['premium','premium-info','read'],['premiumad','premium-ad','premiumprivate'],['premiumads','premium-advertising','read']]],
  ['STAR BOOSTERS',[['boosterperks','booster-perks','read'],['boosterlounge','booster-lounge','boosterprivate'],['boosterads','booster-advertising','booster'],['boosterpartners','booster-partnerships','booster'],['boostergiveaways','booster-giveaways','read']]],
  ['STAR FINDER STAFF',[['approvals','registration-approvals','staff:advertising'],['partnerreview','partnership-approvals','staff:partnership'],['reviewqueue','review-approvals','staff:review'],['reports','server-reports','staff:moderation'],['logs','bot-logs','staff:management'],['transcripts','ticket-transcripts','staff:premium'],['modlogs','moderation-logs','staff:moderation']]],
  ['STAFF DEPARTMENTS',[['staffchat','staff-chat','staff:all'],['managementchat','management-chat','staff:management'],['partnershipchat','partnership-team','staff:partnership'],['advertisingchat','advertising-team','staff:advertising'],['moderationchat','moderation-team','staff:moderation'],['communitychat','community-team','staff:community'],['supportchat','support-team','staff:support'],['partnertranscripts','partnership-transcripts','staff:partnership'],['adtranscripts','advertising-transcripts','staff:advertising'],['modtranscripts','moderation-transcripts','staff:moderation'],['supporttranscripts','support-transcripts','staff:support']]]
 ];
 const isStaffMode=mode=>mode==='staff'||(typeof mode==='string'&&mode.startsWith('staff:'));
-const privateMode=mode=>isStaffMode(mode)||mode==='boosterprivate';
-const validModes=new Set(['read','write','notification','partnerfeed','premium','booster','boosterprivate','staff','staff:all','staff:advertising','staff:partnership','staff:review','staff:moderation','staff:management','staff:premium','staff:community','staff:support']);
+const privateMode=mode=>isStaffMode(mode)||mode==='boosterprivate'||mode==='premiumprivate';
+const validModes=new Set(['read','write','notification','partnerfeed','premium','premiumprivate','booster','boosterprivate','staff','staff:all','staff:advertising','staff:partnership','staff:review','staff:moderation','staff:management','staff:premium','staff:community','staff:support']);
 function assertMode(mode,resource){
  if(!validModes.has(mode))throw Error('Invalid setup permission mode for '+resource+': '+String(mode)+'. No permissions were changed for this resource.');
 }
@@ -30,6 +30,7 @@ function access(guild,d,mode,tier,existingChannel=null){
  assertMode(mode,existingChannel?.name||'channel');
  const arr=[everyone(guild,mode),bot(guild)];
  if(isStaffMode(mode))for(const id of roleScopeIds(d,mode.split(':')[1]||'all'))arr.push(allowRole(id));
+ if(mode==='premiumprivate')arr.push({id:d.config.roles.premium,type:OverwriteType.Role,allow:[P.ViewChannel,P.ReadMessageHistory],deny:[P.SendMessages]});
  if(mode==='premium')arr.push(allowRole(d.config.roles.premium));
  if(mode==='booster'||mode==='boosterprivate')arr.push(allowRole(d.config.roles.booster));
  if(mode==='boosterprivate')for(const id of roleScopeIds(d,'all'))arr.push(allowRole(id));
@@ -109,12 +110,9 @@ export async function setup(guild,store,update){
  await update('Creating staff, activity, recognition and self-assignable roles...');
  for(const r of ROLE_CATALOG)await catalogRole(guild,store,r);
  await guild.roles.fetch();
- try{
-  const top=(await guild.members.fetchMe()).roles.highest.position,ordered=[...STAFF_ROLES].sort((a,b)=>a.level-b.level);
-  if(top-ordered.length<1)throw Error('Move the bot role above the entire staff hierarchy.');
-  await guild.roles.setPositions(ordered.map((r,i)=>({role:roleId(d,r.key),position:top-ordered.length+i})));
-  d.config.staffHierarchyWarning=null;
- }catch(e){console.error('Staff hierarchy:',e.message);d.config.staffHierarchyWarning=e.message;}
+ // Never reorder roles during setup. Discord inserts new roles near the bottom;
+ // existing roles retain their relative order, including custom staff ranks.
+ d.config.staffHierarchyWarning=null;
  store.save();
  await update('Creating community, recruitment, support and staff channels…');
  for(const [name,list] of groups){
@@ -135,6 +133,7 @@ export async function setup(guild,store,update){
  await panel(guild,store,'activityboard',{embeds:[embed('Activity levels','Earn XP by chatting in enabled community channels. Spam, repeated messages, tickets, and advertisements do not earn XP. Use /rank or /levelleaderboard to check progress.')]});
  await panel(guild,store,'rules',{embeds:[embed('Community rules','• Respect all members. No slurs, harassment, NSFW or harmful links.\n• Advertise only in your assigned rank channel. No unsolicited DMs or spam.\n• Do not fake member counts, reviews, invites or giveaways.\n• Use accurate server information and follow Discord’s Terms.\n• Staff may remove listings that violate these rules.') ]});
  await panel(guild,store,'register',{embeds:[embed('Register your SMP','Enter your Discord invite and optional description, then choose answers from dropdown menus. Preview and submit your server for approval. Star Finder checks the Discord invite’s reported member count and assigns an advertising rank.\n\n'+d.config.tiers.map(t=>'**'+t.name+'** • '+t.min.toLocaleString()+'–'+(t.max?.toLocaleString()??'∞')).join('\n'))],components:[row(btn('panel:register','Register SMP'),btn('panel:mine','My servers',ButtonStyle.Secondary))]});
+ await panel(guild,store,'premiumad',{embeds:[embed('Premium automatic advertising','Register your SMP separately for automatic advertising every hour without pings. Register again to replace your listing, or stop advertising at any time.')],components:[row(btn('premiumauto:register','Register SMP'),btn('premiumauto:status','My advertisement',ButtonStyle.Secondary),btn('premiumauto:stop','Stop advertising',ButtonStyle.Danger))]});
  await panel(guild,store,'search',{embeds:[embed('Find an SMP','Use /find with optional filters for game mode, version, platform, region, rank and more. Use /vote to support a server.')],components:[row(btn('panel:find','Browse SMPs'))]});
  await panel(guild,store,'support',{embeds:[embed('Star Finder support','Open a private ticket for a registration, partnership, advertising appeal, purchase inquiry or general question.')],components:[row(btn('ticket:general','General'),btn('ticket:registration','Registration'),btn('panel:partner','Partnership'),btn('ticket:premium','Premium'),btn('ticket:appeal','Appeal'))]});
  await panel(guild,store,'partnerrequests',{embeds:[embed('Request a partnership','Fill out the form to open a private partnership ticket. Send your ownership proof and requested ping conditions inside that ticket. Staff will review the proof, agree on pings with you, and publish approved advertisements in <#'+d.config.channels.partners+'>.')],components:[row(btn('panel:partner','Request partnership'))]});

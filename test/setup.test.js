@@ -52,7 +52,7 @@ function fixture(){
  const guild={id:next(),client:{user:{id:next()}}},me={permissions:{has:()=>true},roles:{highest:{position:250}}};
  guild.members={me,fetchMe:async()=>me};
  const counters={roles:0,channels:0,messages:0,edits:0,renames:0,permissionEdits:0},fail={category:false};
- guild.roles={cache:roles,fetch:async()=>roles,setPositions:async()=>roles,create:async cfg=>{
+ guild.roles={cache:roles,fetch:async()=>roles,setPositions:async()=>{assert.fail("Setup must never reorder roles");},create:async cfg=>{
   counters.roles++;
   const role={...cfg,id:next(),editable:true,managed:false,permissions:{any:()=>false}};
   roles.set(role.id,role);return role;

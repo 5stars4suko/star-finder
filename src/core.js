@@ -28,7 +28,7 @@ export const slug=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g
 export function defaults(){
  return {schema:3,config:{tiers:structuredClone(tiers),rewards:structuredClone(rewards),channels:{},roles:{},catalogRoles:{},channelTheme:"star",xpEnabled:true,xpAmount:15,xpCooldown:60,xpChannels:[],xpExcludedChannels:[],
   minAgeDays:7,reviewRequired:true,allowMultiple:false,premiumCooldown:0.5,boosterCooldown:0.5,partnerCooldown:86400,ticketIdleHours:72,weeklyFeature:false,adLifetimeDays:14,partnerPingRules:structuredClone(defaultPartnerPings),partnerTerms:[{max:600,terms:'Negotiate with staff'},{max:2000,terms:'Negotiate with staff'},{max:null,terms:'Negotiate with staff'}]},
-  servers:{},invites:{},bonus:{},inviteSnapshot:{},votes:{},reviews:{},tickets:{},partnerships:{},launches:{},jobs:{},features:{},scheduled:{},giveaways:{},reports:{},blacklist:{},lastAds:{},premium:{},boosters:{},boosterClaims:{},panels:{},profiles:{},monthly:{},activity:{},staffStats:{},modCases:{},caseSequence:0,version:3};
+  servers:{},invites:{},bonus:{},inviteSnapshot:{},votes:{},reviews:{},tickets:{},partnerships:{},launches:{},jobs:{},features:{},scheduled:{},giveaways:{},reports:{},blacklist:{},lastAds:{},premium:{},premiumAuto:{},boosters:{},boosterClaims:{},panels:{},profiles:{},monthly:{},activity:{},staffStats:{},modCases:{},caseSequence:0,version:3};
 }
 export class Store {
  constructor(dir,guild){

@@ -9,7 +9,7 @@ const channelIcons={
  welcome:'👋',rules:'📜',announcements:'📢',rolepanel:'🎨',register:'📝',support:'🎫',
  general:'💬',search:'🔎',featured:'⭐',launches:'🚀',votes:'🏆',reviews:'💭',activityboard:'📈',
  partnerrequests:'📩',partners:'🤝',recruitment:'📋',profiles:'👤',
- giveaways:'🎉',inviteboard:'📊',premium:'👑',premiumads:'💎',
+ giveaways:'🎉',inviteboard:'📊',premium:'👑',premiumad:'🔒',premiumads:'💎',
  boosterperks:'💜',boosterlounge:'🌙',boosterads:'💫',boosterpartners:'✨',boostergiveaways:'🎊',
  approvals:'✅',partnerreview:'🤝',reviewqueue:'🔍',reports:'🚨',logs:'📑',transcripts:'🗃️',modlogs:'⚖️',
  staffchat:'💬',managementchat:'👑',partnershipchat:'🤝',advertisingchat:'📣',moderationchat:'🛡️',

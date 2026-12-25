@@ -1,0 +1,6 @@
+# Star Finder 1.7.0 — Scout
+Deploy as usual, retaining your existing Railway data volume. Run `/scout setup` as an administrator or Scout manager. This creates nine private channels with explicit staff-role overwrites; Discord administrators bypass channel restrictions. Run `/scout repair` after changing staff role mappings. No existing role order is changed.
+
+Discovery requires an authorized HTTPS JSON feed configured by a Discord administrator using `/scout settings feed:...`. There is no built-in DISBOARD or Reddit scraper. Feed format: `[ {"title":"Minecraft SMP", "description":"Survival SMP", "category":"Minecraft", "invite":"https://discord.gg/EXAMPLE"} ]`. Only use a trusted public feed you have permission to access. Do not configure internal network endpoints. The bot validates invites through Discord, deduplicates guild IDs and scans hourly when enabled. Staff contact owners manually. `/scout search` triggers a scan. `/scout filters` sets member bounds and a keyword. Scout state is saved in the existing JSON database. Reset clears lead records but not old Discord messages. Uninstall deletes tracked Scout channels; it retains lead records and settings.
+
+Validation: JavaScript syntax checks and 33 existing tests passed. Live Discord permissions, external feed integration and Scout interactions have not been tested against a live guild.

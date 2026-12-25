@@ -1,3 +1,4 @@
+import {scoutCommand,scoutInteraction,scoutTick} from './scout.js';
 import {applicationCommand,applicationInteraction,installApplications} from './applications.js';
 import { Client, GatewayIntentBits as G, Partials, PermissionFlagsBits as P, ChannelType, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle, ActionRowBuilder, StringSelectMenuBuilder, AttachmentBuilder, OverwriteType } from 'discord.js';
 import {randomInt} from 'node:crypto';
@@ -705,15 +706,17 @@ async function tick(g){
 client.once('ready',async()=>{
  try{
   const g=getGuild();if(!g)throw Error('Bot is not in the configured GUILD_ID.');
-  await g.commands.set([...commands,applicationCommand]);console.log('Star Finder v1.6.0 online in '+g.name+'; '+commands.length+' guild commands registered.');
+  await g.commands.set([...commands,applicationCommand,scoutCommand]);console.log('Star Finder v1.7.0 online in '+g.name+'; '+commands.length+' guild commands registered.');
   if(d.config.setupAt)await refreshSnapshot(g).catch(error);
   await serial(async()=>{await syncBoosterRoster(g).catch(error);await tick(g);}).catch(error);
   setInterval(()=>serial(()=>tick(g)).catch(error),60000).unref();
   setInterval(()=>serial(()=>hourly(g)).catch(error),HOUR).unref();
+  setInterval(()=>serial(()=>scoutTick(g,store)).catch(error),60000).unref();
  }catch(e){error(e);process.exitCode=1;client.destroy();}
 });
 client.on('interactionCreate',async x=>{
  if(x.guildId!==GUILD||(!x.isChatInputCommand()&&!x.isButton()&&!x.isModalSubmit()&&!x.isStringSelectMenu()))return;
+ if((x.isChatInputCommand()&&x.commandName==='scout')||x.customId?.startsWith('scout:')){try{await serial(()=>scoutInteraction(x,store));}catch(e){error(e);await reply(x,cut(e.message,1800)).catch(error);}return;}
  if((x.isChatInputCommand()&&x.commandName==='applications')||x.customId?.startsWith('sfapp:')){try{if(x.isStringSelectMenu())await applicationInteraction(x,store);else await serial(()=>applicationInteraction(x,store));}catch(e){error(e);try{await reply(x,cut(e.message,1800));}catch(err){error(err);}}return;}
  if(x.customId?.startsWith('premiumauto:')){try{if(x.isButton()&&x.customId==='premiumauto:register')await premiumInteraction(x);else{await x.deferReply({ephemeral:true});await serial(()=>premiumInteraction(x));}}catch(e){error(e);await reply(x,cut(e.message,1800)).catch(error);}return;}
  if(x.customId?.startsWith('smpwiz:')){try{await serial(()=>wizard(x));}catch(e){error(e);try{await reply(x,cut(e.message,1800));}catch(err){error(err);}}return;}

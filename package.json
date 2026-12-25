@@ -1,10 +1,18 @@
 {
   "name": "star-finder",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "private": true,
   "description": "Star Finder Discord community bot by 5stars4suko",
   "type": "module",
-  "engines": { "node": ">=22" },
-  "scripts": { "start": "node --env-file-if-exists=.env src/index.js", "test": "node --test", "check": "node --check src/index.js && node --check src/core.js && node --check src/commands.js && node --check src/setup.js" },
-  "dependencies": { "discord.js": "14.21.0" }
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/index.js",
+    "test": "node --test",
+    "check": "node --check src/index.js && node --check src/core.js && node --check src/commands.js && node --check src/setup.js && node --check src/scout.js"
+  },
+  "dependencies": {
+    "discord.js": "14.21.0"
+  }
 }
